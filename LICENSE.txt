@@ -1,0 +1,46 @@
+QuLISTA Proprietary License
+
+Copyright (c) 2026 Zerty99. All rights reserved.
+
+Project ID: af16f48e-8f41-4526-8e22-5c5a318c0a6d
+
+1. Ownership
+
+QuLISTA, its source code, design, documentation, and related materials are proprietary software owned by Zerty99 unless a separate written agreement says otherwise.
+
+2. License Grant
+
+The owner may grant a written license to one of the following:
+
+- Single-computer license: use on one specified computer only.
+- Company license: use inside one specified company or legal entity only, under the limits written in that company's license certificate or agreement.
+
+No other rights are granted.
+
+3. Restrictions
+
+Without written permission from the owner, the user may not:
+
+- copy, redistribute, publish, sell, rent, sublicense, or transfer the software;
+- share the source code or portable build with third parties;
+- remove or hide copyright, project ID, license, provenance, or ownership notices;
+- modify the software to bypass license checks, activation checks, audit logs, or technical protection;
+- run the software outside the licensed computer, company, or agreed environment.
+
+4. Activation and Audit
+
+If the owner provides a licensed build with activation, the software may verify license validity and may send limited activation/audit information to the owner. Such information should be limited to what is needed to identify the license, installation, machine/company, version, and activation status.
+
+5. Termination
+
+The license ends automatically if the user violates these terms. After termination, the user must stop using the software and delete unauthorized copies.
+
+6. No Warranty
+
+The software is provided as is, without warranties of any kind, unless a separate written agreement says otherwise.
+
+7. Third-Party Components
+
+Third-party components remain subject to their own licenses.
+
+This license template should be reviewed and adapted for the final customer agreement before commercial distribution.
