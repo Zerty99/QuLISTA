@@ -18,6 +18,7 @@ _build/
 _stable/
 _archive/
 _portable_temp/
+public-info/
 *.zip
 
 # Local secrets and editor files
