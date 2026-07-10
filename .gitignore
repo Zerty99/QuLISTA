@@ -1,0 +1,39 @@
+# Dependencies and generated test output
+node_modules/
+test-results/
+
+# Runtime state and credentials-adjacent browser artifacts
+data/
+**/data/logs/
+_analysis/
+dokiz/
+_backup/
+_old_scripts/
+_docs/SISU_WORK_CAPTURE_*.md
+_docs/sisu-data-capture-guide.html
+
+# Generated distributions, snapshots, and archives
+QuLISTA-portable/
+_build/
+_stable/
+_archive/
+_portable_temp/
+*.zip
+
+# Local secrets and editor files
+.env
+.env.*
+!.env.example
+.agent/
+.agents/
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.qlc
+*.lic
+license-private*
+.vscode/
+.idea/
+Thumbs.db

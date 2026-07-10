@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuLISTA Work Capture</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div class="logo">Q</div>
+      <div>
+        <h1>Work Capture</h1>
+        <p>Диагностика для QuLISTA</p>
+      </div>
+    </header>
+
+    <section class="status-card">
+      <div class="status-line">
+        <span id="statusDot" class="status-dot"></span>
+        <strong id="statusTitle">Запись не запущена</strong>
+      </div>
+      <p id="statusMessage">Откройте SISU, FSK или PL Waystation и нажмите «Начать».</p>
+    </section>
+
+    <dl class="metrics">
+      <div><dt>Записей</dt><dd id="recordCount">0</dd></div>
+      <div><dt>Страниц</dt><dd id="pageCount">0</dd></div>
+      <div><dt>Ошибок</dt><dd id="errorCount">0</dd></div>
+      <div><dt>Размер</dt><dd id="byteCount">0 B</dd></div>
+    </dl>
+
+    <div class="actions">
+      <button id="startButton" class="primary">Начать запись</button>
+      <button id="stopButton">Остановить</button>
+      <button id="exportButton">Экспорт JSON</button>
+      <button id="clearButton" class="danger">Очистить</button>
+    </div>
+
+    <p class="hint">
+      Записываются API, навигация, ошибки и realtime-сообщения в рабочих вкладках Inditex/Inviteks.
+      Авторизация, cookies и токены исключаются.
+    </p>
+    <p id="operationMessage" class="operation" aria-live="polite"></p>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

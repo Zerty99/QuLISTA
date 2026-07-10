@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "QuLISTA Work Capture",
+  "version": "0.2.0",
+  "description": "Безопасно записывает прикладной трафик SISU, FSK и PL Waystation для разработки QuLISTA.",
+  "minimum_chrome_version": "109",
+  "permissions": [
+    "debugger",
+    "downloads",
+    "storage",
+    "tabs",
+    "unlimitedStorage"
+  ],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "QuLISTA Work Capture",
+    "default_popup": "popup.html"
+  }
+}
