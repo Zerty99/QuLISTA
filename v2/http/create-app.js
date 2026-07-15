@@ -5,6 +5,7 @@ const path = require('node:path');
 const express = require('express');
 const { Workspace, CommandError } = require('../application/workspace');
 const { V2Store } = require('../infrastructure/store');
+const { createSisuClient, SisuUpstreamError } = require('../infrastructure/sisu-client');
 
 const PUBLIC_FILES = new Map([
   ['/', 'index.html'],
@@ -43,6 +44,8 @@ function createV2App(options = {}) {
   if (!localMode && accessKey.length < 16) throw new Error('network_access_key_too_short');
   const store = options.store || new V2Store({ dataDir: options.dataDir });
   const workspace = options.workspace || new Workspace({ store, clock: options.clock });
+  const sisuClient = options.sisuClient || createSisuClient(options.sisuClientOptions);
+  let refreshInFlight = false;
   const app = express();
   app.disable('x-powered-by');
 
@@ -79,6 +82,37 @@ function createV2App(options = {}) {
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
     const offset = Math.max(0, Number(req.query.offset) || 0);
     res.json({ ok: true, records: store.readEvents({ limit, offset }) });
+  });
+  app.post('/api/v2/refresh', async (req, res, next) => {
+    const authorization = String(req.headers['x-qulista-sisu-authorization'] || '').trim();
+    if (!/^Bearer\s+eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization)) {
+      return res.status(400).json({ ok: false, error: { code: 'sisu_authorization_required' } });
+    }
+    if (refreshInFlight) return res.status(409).json({ ok: false, error: { code: 'refresh_in_progress' } });
+    refreshInFlight = true;
+    try {
+      const snapshot = await workspace.refreshFromSisu({
+        authorization,
+        ffmCenterCode: req.body?.ffmCenterCode,
+        brandName: req.body?.brandName,
+        ptlList: req.body?.ptlList,
+      }, sisuClient);
+      return res.json(snapshot);
+    } catch (error) {
+      if (error instanceof SisuUpstreamError) {
+        const status = error.status === 401 || error.status === 403 ? error.status
+          : error.status === 400 ? 400
+            : error.status === 409 ? 409 : 502;
+        workspace.noteRefreshFailure(status);
+        return res.status(status).json({
+          ok: false,
+          error: { code: status === 401 || status === 403 ? 'sisu_authorization_failed' : error.code },
+        });
+      }
+      return next(error);
+    } finally {
+      refreshInFlight = false;
+    }
   });
   app.post('/api/v2/commands', (req, res, next) => {
     try {

@@ -146,7 +146,11 @@ test('v2 refresh API keeps Bearer request-scoped and promotes only a successful 
       return {
         observedAt: NOW,
         stable: true,
-        parking: [runnerRow({ quadrantCode: 'QU7' })],
+        parking: [{
+          sourceKey: 'runner:PK0007A:QU0000000007', pc: 'PK0007A', qu: 'QU7',
+          parkingPhase: 'CONSOLIDATED', containersTotal: 2, parkedContainers: 2,
+          containersInTransit: 0, containersInWay: 0, observedAt: NOW,
+        }],
         dashboard: [{ ptl: 'PTL007A', qu: 'QU7', status: 'active', checkStatus: 'success', observedAt: NOW }],
       };
     },

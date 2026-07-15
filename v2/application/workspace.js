@@ -7,6 +7,7 @@ const {
   issueNextQueued,
   normalizePtl,
   normalizeQu,
+  recordRefreshOutcome,
 } = require('../domain/workflows');
 const { RevisionConflictError } = require('../infrastructure/store');
 const { projectV1Backup } = require('./v1-import');
@@ -99,6 +100,27 @@ class Workspace {
       },
     };
     return this.store.bumpRevision();
+  }
+
+  async refreshFromSisu(input, sisuClient) {
+    if (!sisuClient || typeof sisuClient.refresh !== 'function') throw new CommandError('sisu_client_unavailable', 503);
+    const result = await sisuClient.refresh(input);
+    if (result?.stable !== true || !Array.isArray(result.dashboard) || !Array.isArray(result.parking)) {
+      throw new CommandError('sisu_refresh_incomplete', 502);
+    }
+    this.replaceRuntimeEvidence({
+      observedAt: result.observedAt || this.clock(),
+      refresh: { status: 'ok', observedAt: result.observedAt || this.clock() },
+      dashboard: result.dashboard,
+      parking: result.parking,
+    });
+    return this.snapshot();
+  }
+
+  noteRefreshFailure(status) {
+    this.runtime.refresh = recordRefreshOutcome(this.runtime.refresh, { status, now: this.clock() });
+    this.store.bumpRevision();
+    return this.snapshot();
   }
 
   importV1Backup(input = {}) {
