@@ -53,7 +53,10 @@
       <section class="panel is-active" id="panel-overview" role="tabpanel" tabindex="0" aria-labelledby="tab-overview">
         <div class="page-heading">
           <div><p class="eyebrow" data-i18n="liveWorkspace">Жива робоча область</p><h1 data-i18n="overviewTitle">Стан сортування</h1></div>
-          <button class="button button--quiet" id="btnReloadState" type="button"><span aria-hidden="true">↻</span> <span data-i18n="reload">Оновити</span></button>
+          <div class="page-actions">
+            <button class="button button--quiet" id="btnReloadState" type="button"><span aria-hidden="true">↻</span> <span data-i18n="reload">Оновити вигляд</span></button>
+            <button class="button button--primary" id="btnRefreshSisuTop" type="button"><span aria-hidden="true">●</span> <span data-i18n="refreshSisu">Оновити SISU</span></button>
+          </div>
         </div>
         <div class="metrics" aria-label="Зведення">
           <article><span data-i18n="stations">PTL станції</span><strong id="metricStations">0</strong><small id="metricStationsMeta">—</small></article>
@@ -106,6 +109,13 @@
       <section class="panel" id="panel-settings" role="tabpanel" tabindex="0" hidden>
         <div class="page-heading"><div><p class="eyebrow">QuLISTA v2</p><h1 data-i18n="settingsTitle">Система</h1></div></div>
         <dl class="system-grid"><div><dt>Runtime ID</dt><dd id="settingsRuntime">—</dd></div><div><dt>Revision</dt><dd id="settingsRevision">—</dd></div><div><dt data-i18n="refreshStatus">Статус оновлення</dt><dd id="settingsRefresh">—</dd></div><div><dt data-i18n="storage">Сховище</dt><dd>SQLite / schema v2</dd></div></dl>
+        <form class="sisu-panel" id="sisuRefreshForm">
+          <div class="sisu-panel__heading"><p class="eyebrow" data-i18n="liveSources">Живі джерела</p><h2 data-i18n="sisuConnection">SISU та Runner</h2><p data-i18n="sisuHint">Bearer зберігається лише в цій вкладці. Один refresh перевіряє повний PTL snapshot і двічі читає Runner.</p></div>
+          <label>FFM Center<input id="sisuCenter" maxlength="32" autocomplete="off" value="ZARAPOL"></label>
+          <label>Brand<input id="sisuBrand" maxlength="24" autocomplete="off" value="ZARA"></label>
+          <label class="sisu-panel__token"><span>SISU Bearer</span><input id="sisuBearer" type="password" autocomplete="off" spellcheck="false" placeholder="Bearer eyJ…"></label>
+          <div class="sisu-panel__actions"><button class="button button--primary" id="btnSisuRefresh" type="submit" data-i18n="refreshSisu">Оновити SISU</button><button class="button button--quiet" id="btnDisconnectSisu" type="button" data-i18n="disconnect">Відключити</button></div>
+        </form>
         <form class="import-panel" id="v1ImportForm">
           <div><p class="eyebrow" data-i18n="migration">Міграція</p><h2 data-i18n="importV1">Імпорт експорту QuLISTA v1</h2><p data-i18n="importV1Hint">Працює лише для порожньої бази v2. Історія перевірок і raw-дані не переносяться.</p></div>
           <label><span data-i18n="exportFile">JSON export v1</span><input id="v1ImportFile" type="file" accept="application/json,.json" required></label>

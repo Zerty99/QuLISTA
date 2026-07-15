@@ -3,10 +3,13 @@
 
   const ACCESS_KEY = 'qulista_v2_access_key';
   const LANGUAGE_KEY = 'qulista_v2_language';
+  const SISU_BEARER_KEY = 'qulista_v2_sisu_bearer';
+  const SISU_CENTER_KEY = 'qulista_v2_sisu_center';
+  const SISU_BRAND_KEY = 'qulista_v2_sisu_brand';
   const messages = {
     uk: {
       overview: 'Огляд', blocked: 'Заблоковані', queue: 'Черга', history: 'Історія', settings: 'Налаштування',
-      liveWorkspace: 'Жива робоча область', overviewTitle: 'Стан сортування', reload: 'Оновити', stations: 'PTL станції',
+      liveWorkspace: 'Жива робоча область', overviewTitle: 'Стан сортування', reload: 'Оновити вигляд', refreshSisu: 'Оновити SISU', stations: 'PTL станції',
       candidates: 'Кандидати', freshRunner: 'свіжий Runner', manualOnly: 'лише вручну', activeAssignments: 'Активні видачі',
       reservedPtl: 'PTL зарезервовано', ptlBoard: 'PTL дошка', ptlBoardHint: 'Один узгоджений знімок', readyCandidates: 'Готові кандидати',
       queueExplicit: 'Додайте до черги явно', exceptionDesk: 'Контроль винятків', blockedTitle: 'Заблоковані квадранти', reason: 'Причина',
@@ -21,10 +24,12 @@
       active: 'Активна', stationEmpty: 'Вільна', stationError: 'Помилка', queued: 'У черзі', completed: 'Завершено', released: 'Повернено',
       migration: 'Міграція', importV1: 'Імпорт експорту QuLISTA v1', importV1Hint: 'Працює лише для порожньої бази v2. Історія перевірок і raw-дані не переносяться.',
       exportFile: 'JSON export v1', import: 'Імпортувати', imported: 'Дані v1 імпортовано', fileTooLarge: 'Файл завеликий (максимум 12 MB)',
+      liveSources: 'Живі джерела', sisuConnection: 'SISU та Runner', sisuHint: 'Bearer зберігається лише в цій вкладці. Один refresh перевіряє повний PTL snapshot і двічі читає Runner.',
+      disconnect: 'Відключити', sisuRefreshed: 'SISU та Runner оновлено', sisuTokenRequired: 'Вставте дійсний SISU Bearer', sisuDisconnected: 'SISU відключено для цієї вкладки',
     },
     pl: {
       overview: 'Przegląd', blocked: 'Zablokowane', queue: 'Kolejka', history: 'Historia', settings: 'Ustawienia',
-      liveWorkspace: 'Aktywny obszar pracy', overviewTitle: 'Stan sortowania', reload: 'Odśwież', stations: 'Stacje PTL', candidates: 'Kandydaci',
+      liveWorkspace: 'Aktywny obszar pracy', overviewTitle: 'Stan sortowania', reload: 'Odśwież widok', refreshSisu: 'Odśwież SISU', stations: 'Stacje PTL', candidates: 'Kandydaci',
       freshRunner: 'świeży Runner', manualOnly: 'tylko ręcznie', activeAssignments: 'Aktywne wydania', reservedPtl: 'PTL zarezerwowane', ptlBoard: 'Tablica PTL',
       ptlBoardHint: 'Jeden spójny snapshot', readyCandidates: 'Gotowi kandydaci', queueExplicit: 'Dodaj jawnie do kolejki', exceptionDesk: 'Obsługa wyjątków',
       blockedTitle: 'Zablokowane kwadranty', reason: 'Powód', containerNotParked: 'Kontener nie zaparkował', missingItems: 'Brak towaru',
@@ -38,10 +43,12 @@
       queued: 'W kolejce', completed: 'Zakończone', released: 'Zwrócone',
       migration: 'Migracja', importV1: 'Import eksportu QuLISTA v1', importV1Hint: 'Działa tylko dla pustej bazy v2. Historia kontroli i raw dane nie są przenoszone.',
       exportFile: 'JSON export v1', import: 'Importuj', imported: 'Dane v1 zaimportowane', fileTooLarge: 'Plik jest za duży (maksymalnie 12 MB)',
+      liveSources: 'Źródła live', sisuConnection: 'SISU i Runner', sisuHint: 'Bearer jest przechowywany tylko w tej karcie. Jeden refresh sprawdza pełny snapshot PTL i dwa razy czyta Runner.',
+      disconnect: 'Rozłącz', sisuRefreshed: 'SISU i Runner odświeżone', sisuTokenRequired: 'Wklej prawidłowy SISU Bearer', sisuDisconnected: 'SISU odłączone w tej karcie',
     },
     ru: {
       overview: 'Обзор', blocked: 'Заблокированные', queue: 'Очередь', history: 'История', settings: 'Настройки',
-      liveWorkspace: 'Живая рабочая область', overviewTitle: 'Состояние сортировки', reload: 'Обновить', stations: 'Станции PTL', candidates: 'Кандидаты',
+      liveWorkspace: 'Живая рабочая область', overviewTitle: 'Состояние сортировки', reload: 'Обновить вид', refreshSisu: 'Обновить SISU', stations: 'Станции PTL', candidates: 'Кандидаты',
       freshRunner: 'свежий Runner', manualOnly: 'только вручную', activeAssignments: 'Активные выдачи', reservedPtl: 'PTL зарезервирован', ptlBoard: 'Доска PTL',
       ptlBoardHint: 'Один согласованный снимок', readyCandidates: 'Готовые кандидаты', queueExplicit: 'Добавьте в очередь явно', exceptionDesk: 'Контроль исключений',
       blockedTitle: 'Заблокированные квадранты', reason: 'Причина', containerNotParked: 'Контейнер не припаркован', missingItems: 'Не хватает товара',
@@ -55,6 +62,8 @@
       queued: 'В очереди', completed: 'Завершено', released: 'Возвращено',
       migration: 'Миграция', importV1: 'Импорт экспорта QuLISTA v1', importV1Hint: 'Работает только для пустой базы v2. История проверок и raw-данные не переносятся.',
       exportFile: 'JSON export v1', import: 'Импортировать', imported: 'Данные v1 импортированы', fileTooLarge: 'Файл слишком большой (максимум 12 MB)',
+      liveSources: 'Живые источники', sisuConnection: 'SISU и Runner', sisuHint: 'Bearer хранится только в этой вкладке. Один refresh проверяет полный снимок PTL и дважды читает Runner.',
+      disconnect: 'Отключить', sisuRefreshed: 'SISU и Runner обновлены', sisuTokenRequired: 'Вставьте корректный SISU Bearer', sisuDisconnected: 'SISU отключён для этой вкладки',
     },
   };
 
@@ -132,6 +141,48 @@
         showToast(error.message, true);
       }
       throw error;
+    }
+  }
+
+  function readSessionValue(key) {
+    try { return sessionStorage.getItem(key) || ''; } catch { return ''; }
+  }
+
+  function writeSessionValue(key, value) {
+    try {
+      if (value) sessionStorage.setItem(key, value);
+      else sessionStorage.removeItem(key);
+    } catch {}
+  }
+
+  async function refreshSisu() {
+    const authorization = $('#sisuBearer').value.trim();
+    const ffmCenterCode = $('#sisuCenter').value.trim().toUpperCase();
+    const brandName = $('#sisuBrand').value.trim().toUpperCase();
+    if (!/^Bearer\s+eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization)) {
+      showToast(t('sisuTokenRequired'), true);
+      $('#sisuBearer').focus();
+      return false;
+    }
+    writeSessionValue(SISU_BEARER_KEY, authorization);
+    localStorage.setItem(SISU_CENTER_KEY, ffmCenterCode);
+    localStorage.setItem(SISU_BRAND_KEY, brandName);
+    try {
+      snapshot = await api('/api/v2/refresh', {
+        method: 'POST',
+        headers: { 'X-QuLISTA-SISU-Authorization': authorization },
+        body: JSON.stringify({ ffmCenterCode, brandName }),
+      });
+      render();
+      showToast(t('sisuRefreshed'));
+      return true;
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) {
+        writeSessionValue(SISU_BEARER_KEY, '');
+        $('#sisuBearer').value = '';
+      }
+      if (error.message !== 'access_required') showToast(error.message, true);
+      return false;
     }
   }
 
@@ -291,6 +342,15 @@
   document.querySelectorAll('[role="tab"]').forEach(tab => tab.addEventListener('click', () => activateTab(tab.dataset.tab)));
   $('#stationSearch').addEventListener('input', renderStations);
   $('#btnReloadState').addEventListener('click', loadState);
+  $('#btnRefreshSisuTop').addEventListener('click', async () => {
+    if (!readSessionValue(SISU_BEARER_KEY)) {
+      activateTab('settings');
+      $('#sisuBearer').focus();
+      return;
+    }
+    $('#sisuBearer').value = readSessionValue(SISU_BEARER_KEY);
+    await refreshSisu();
+  });
   $('#btnLoadHistory').addEventListener('click', loadHistory);
   $('#languageSelect').addEventListener('change', event => { language = event.target.value; localStorage.setItem(LANGUAGE_KEY, language); render(); if (historyLoaded) loadHistory(); });
   $('#blockedForm').addEventListener('submit', async event => {
@@ -309,6 +369,15 @@
     event.preventDefault();
     try { sessionStorage.setItem(ACCESS_KEY, $('#accessKey').value); $('#accessError').textContent = ''; await loadState(); }
     catch { $('#accessError').textContent = t('accessDenied'); }
+  });
+  $('#sisuRefreshForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    await refreshSisu();
+  });
+  $('#btnDisconnectSisu').addEventListener('click', () => {
+    writeSessionValue(SISU_BEARER_KEY, '');
+    $('#sisuBearer').value = '';
+    showToast(t('sisuDisconnected'));
   });
   $('#v1ImportForm').addEventListener('submit', async event => {
     event.preventDefault();
@@ -329,6 +398,9 @@
     }
   });
 
+  $('#sisuBearer').value = readSessionValue(SISU_BEARER_KEY);
+  $('#sisuCenter').value = localStorage.getItem(SISU_CENTER_KEY) || 'ZARAPOL';
+  $('#sisuBrand').value = localStorage.getItem(SISU_BRAND_KEY) || 'ZARA';
   applyLanguage();
   loadState();
 })();
