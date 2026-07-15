@@ -202,7 +202,7 @@
     const activeAssignments = work.assignments.filter(item => item.status === 'assigned').length;
     $('#metricStations').textContent = work.dashboard.length;
     $('#metricStationsMeta').textContent = `${activeStations} ${t('active').toLowerCase()}`;
-    $('#metricCandidates').textContent = work.parking.length;
+    $('#metricCandidates').textContent = work.parking.filter(item => item.readyForQueue).length;
     $('#metricBlocked').textContent = work.blocked.length;
     $('#metricReadyBlocked').textContent = `${work.blocked.filter(item => item.readyForResort).length} ready`;
     $('#metricQueue').textContent = work.queue.length;
@@ -244,8 +244,9 @@
   function renderCandidates() {
     const list = $('#candidateList');
     const queued = new Set(snapshot.work.queue.map(item => item.qu));
+    const candidates = snapshot.work.parking.filter(item => item.readyForQueue);
     const fragment = document.createDocumentFragment();
-    for (const item of snapshot.work.parking) {
+    for (const item of candidates) {
       const card = node('article', 'candidate-card');
       const body = node('div'); body.append(node('strong', 'mono', item.qu));
       body.append(node('p', '', `${item.parkedContainers}/${item.containersTotal} · ${item.parkingPhase}`));
@@ -254,7 +255,7 @@
       button.addEventListener('click', () => command('queue.add', { qu: item.qu }).catch(() => {}));
       card.append(body, button); fragment.append(card);
     }
-    list.replaceChildren(snapshot.work.parking.length ? fragment : emptyState());
+    list.replaceChildren(candidates.length ? fragment : emptyState());
   }
 
   function renderBlocked() {

@@ -47,6 +47,58 @@ function safeName(value) {
   return name;
 }
 
+function nonNegativeInteger(value) {
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 0 ? number : null;
+}
+
+function optionalNonNegativeNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
+function normalizeParkingEvidence(record, now) {
+  if (!record || typeof record !== 'object') return null;
+  const qu = normalizeQu(record.qu);
+  const pc = String(record.pc || '').trim().toUpperCase();
+  const parkingPhase = String(record.parkingPhase || '').trim().toUpperCase();
+  const containersTotal = nonNegativeInteger(record.containersTotal);
+  const parkedContainers = nonNegativeInteger(record.parkedContainers);
+  const containersInTransit = nonNegativeInteger(record.containersInTransit || 0);
+  const containersInWay = nonNegativeInteger(record.containersInWay || 0);
+  const observedAt = String(record.observedAt || now);
+  if (!qu
+      || (pc && !/^PK[A-Z0-9_-]{1,24}$/.test(pc))
+      || !/^[A-Z0-9_-]{1,64}$/.test(parkingPhase)
+      || containersTotal === null
+      || parkedContainers === null
+      || parkedContainers > containersTotal
+      || containersInTransit === null
+      || containersInWay === null
+      || !Number.isFinite(new Date(observedAt).getTime())) {
+    return null;
+  }
+
+  const normalized = {
+    sourceKey: pc ? `runner:${pc}:${qu}` : `runner:${qu}`,
+    pc: pc || null,
+    qu,
+    parkingPhase,
+    containersTotal,
+    parkedContainers,
+    containersInTransit,
+    containersInWay,
+    pickedItems: optionalNonNegativeNumber(record.pickedItems),
+    totalSku: optionalNonNegativeNumber(record.totalSku),
+    observedAt,
+  };
+  return {
+    ...normalized,
+    readyForQueue: Boolean(deriveReadyCandidate(normalized, { now })),
+  };
+}
+
 class Workspace {
   constructor({ store, clock = () => new Date().toISOString() }) {
     this.store = store;
@@ -77,7 +129,7 @@ class Workspace {
   replaceRuntimeEvidence(input = {}) {
     const now = input.observedAt || this.clock();
     const parking = (Array.isArray(input.parking) ? input.parking : [])
-      .map(record => deriveReadyCandidate(record, { now }))
+      .map(record => normalizeParkingEvidence(record, now))
       .filter(Boolean);
     const dashboard = (Array.isArray(input.dashboard) ? input.dashboard : []).map(record => ({
       ptl: normalizePtl(record?.ptl),
