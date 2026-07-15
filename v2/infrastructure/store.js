@@ -52,6 +52,7 @@ class V2Store {
         reason TEXT NOT NULL,
         missing_qty INTEGER NOT NULL DEFAULT 0,
         ready_for_resort INTEGER NOT NULL DEFAULT 0,
+        ready_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -100,6 +101,10 @@ class V2Store {
       );
       CREATE INDEX IF NOT EXISTS lifecycle_events_revision ON lifecycle_events(revision DESC);
     `);
+    const blockedColumns = this.db.pragma('table_info(blocked_quadrants)');
+    if (!blockedColumns.some(column => column.name === 'ready_at')) {
+      this.db.exec('ALTER TABLE blocked_quadrants ADD COLUMN ready_at TEXT');
+    }
   }
 
   revision() {
@@ -135,7 +140,7 @@ class V2Store {
     const blocked = this.db.prepare(`
       SELECT id, qu, ptl, physical_ptl AS physicalPtl, reason,
              missing_qty AS missingQty, ready_for_resort AS readyForResort,
-             created_at AS createdAt, updated_at AS updatedAt
+             ready_at AS readyAt, created_at AS createdAt, updated_at AS updatedAt
       FROM blocked_quadrants ORDER BY created_at, id
     `).all().map(row => ({ ...row, readyForResort: Boolean(row.readyForResort) }));
     const queue = this.db.prepare(`

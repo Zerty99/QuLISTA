@@ -7,6 +7,7 @@ const {
   issueNextQueued,
   normalizePtl,
   normalizeQu,
+  reconcileBlockedEntries,
   recordRefreshOutcome,
 } = require('../domain/workflows');
 const { RevisionConflictError } = require('../infrastructure/store');
@@ -92,10 +93,36 @@ function normalizeParkingEvidence(record, now) {
     pickedItems: optionalNonNegativeNumber(record.pickedItems),
     totalSku: optionalNonNegativeNumber(record.totalSku),
     observedAt,
+    checkStatus: record.checkStatus === 'success' ? 'success' : 'error',
   };
   return {
     ...normalized,
     readyForQueue: Boolean(deriveReadyCandidate(normalized, { now })),
+  };
+}
+
+function normalizeRuntimeEvidence(input, now) {
+  const parking = (Array.isArray(input.parking) ? input.parking : [])
+    .map(record => normalizeParkingEvidence(record, now))
+    .filter(Boolean);
+  const dashboard = (Array.isArray(input.dashboard) ? input.dashboard : []).map(record => ({
+    ptl: normalizePtl(record?.ptl),
+    qu: normalizeQu(record?.qu) || null,
+    status: ['active', 'idle', 'empty', 'error'].includes(record?.status) ? record.status : 'error',
+    checkStatus: record?.checkStatus === 'success' ? 'success' : 'error',
+    observedAt: record?.observedAt || now,
+    users: Array.isArray(record?.users) ? record.users.map(String).slice(0, 20) : [],
+    sorted: Number.isFinite(Number(record?.sorted)) ? Number(record.sorted) : null,
+    total: Number.isFinite(Number(record?.total)) ? Number(record.total) : null,
+    msd: record?.msd || null,
+  })).filter(record => record.ptl);
+  return {
+    parking,
+    dashboard,
+    refresh: {
+      status: input.refresh?.status === 'ok' ? 'ok' : 'error',
+      observedAt: now,
+    },
   };
 }
 
@@ -128,29 +155,7 @@ class Workspace {
 
   replaceRuntimeEvidence(input = {}) {
     const now = input.observedAt || this.clock();
-    const parking = (Array.isArray(input.parking) ? input.parking : [])
-      .map(record => normalizeParkingEvidence(record, now))
-      .filter(Boolean);
-    const dashboard = (Array.isArray(input.dashboard) ? input.dashboard : []).map(record => ({
-      ptl: normalizePtl(record?.ptl),
-      qu: normalizeQu(record?.qu) || null,
-      status: ['active', 'idle', 'empty', 'error'].includes(record?.status) ? record.status : 'error',
-      checkStatus: record?.checkStatus === 'success' ? 'success' : 'error',
-      observedAt: record?.observedAt || now,
-      users: Array.isArray(record?.users) ? record.users.map(String).slice(0, 20) : [],
-      sorted: Number.isFinite(Number(record?.sorted)) ? Number(record.sorted) : null,
-      total: Number.isFinite(Number(record?.total)) ? Number(record.total) : null,
-      msd: record?.msd || null,
-    })).filter(record => record.ptl);
-
-    this.runtime = {
-      parking,
-      dashboard,
-      refresh: {
-        status: input.refresh?.status === 'ok' ? 'ok' : 'error',
-        observedAt: now,
-      },
-    };
+    this.runtime = normalizeRuntimeEvidence(input, now);
     return this.store.bumpRevision();
   }
 
@@ -160,12 +165,40 @@ class Workspace {
     if (result?.stable !== true || !Array.isArray(result.dashboard) || !Array.isArray(result.parking)) {
       throw new CommandError('sisu_refresh_incomplete', 502);
     }
-    this.replaceRuntimeEvidence({
-      observedAt: result.observedAt || this.clock(),
-      refresh: { status: 'ok', observedAt: result.observedAt || this.clock() },
+    const now = result.observedAt || this.clock();
+    const runtime = normalizeRuntimeEvidence({
+      observedAt: now,
+      refresh: { status: 'ok', observedAt: now },
       dashboard: result.dashboard,
-      parking: result.parking,
+      parking: result.parking.map(record => ({ ...record, checkStatus: 'success' })),
+    }, now);
+    const durable = this.store.readState();
+    const reconciliation = reconcileBlockedEntries(durable.blocked, {
+      now,
+      dashboard: runtime.dashboard,
+      parking: runtime.parking,
     });
+    const previousById = new Map(durable.blocked.map(item => [item.id, item]));
+    const readyIds = reconciliation.active
+      .filter(item => item.readyForResort && !previousById.get(item.id)?.readyForResort)
+      .map(item => item.id);
+    const closedIds = reconciliation.closed.map(item => item.id);
+
+    this.store.mutate(this.store.revision(), 'refresh.reconciled', db => {
+      const markReady = db.prepare(`
+        UPDATE blocked_quadrants
+        SET ready_for_resort = 1, ready_at = COALESCE(ready_at, ?), updated_at = ?
+        WHERE id = ?
+      `);
+      for (const id of readyIds) markReady.run(now, now, id);
+      const close = db.prepare('DELETE FROM blocked_quadrants WHERE id = ?');
+      for (const id of closedIds) close.run(id);
+      return {
+        value: { readyIds, closedIds },
+        event: { readyIds, closedIds },
+      };
+    }, now);
+    this.runtime = runtime;
     return this.snapshot();
   }
 
