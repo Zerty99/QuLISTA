@@ -4,6 +4,7 @@ test-results/
 
 # Runtime state and credentials-adjacent browser artifacts
 data/
+data-v2/
 **/data/logs/
 _analysis/
 dokiz/
