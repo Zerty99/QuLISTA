@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>QuLISTA v2</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23087f73'/%3E%3Ctext x='32' y='40' text-anchor='middle' font-family='sans-serif' font-size='25' font-weight='700' fill='white'%3EQ2%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-ready="false">
+  <a class="skip-link" href="#mainContent">До робочої області</a>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand" aria-label="QuLISTA v2">
+        <span class="brand__mark" aria-hidden="true">Q2</span>
+        <span><strong>QuLISTA</strong><small>sorting control</small></span>
+      </div>
+      <div class="runtime-strip" aria-live="polite">
+        <span class="signal" id="runtimeSignal" data-state="idle"></span>
+        <span id="runtimeLabel">Підключення…</span>
+        <span class="revision" id="revisionLabel">R0</span>
+      </div>
+      <label class="language-picker">
+        <span class="sr-only">Мова</span>
+        <select id="languageSelect" aria-label="Мова">
+          <option value="uk">UA</option>
+          <option value="pl">PL</option>
+          <option value="ru">RU</option>
+        </select>
+      </label>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Розділи QuLISTA">
+      <button class="tab is-active" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+        <span aria-hidden="true">◫</span><span data-i18n="overview">Огляд</span>
+      </button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-blocked" data-tab="blocked">
+        <span aria-hidden="true">!</span><span data-i18n="blocked">Заблоковані</span><b id="blockedNavCount">0</b>
+      </button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-queue" data-tab="queue">
+        <span aria-hidden="true">↳</span><span data-i18n="queue">Черга</span><b id="queueNavCount">0</b>
+      </button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-history" data-tab="history">
+        <span aria-hidden="true">↻</span><span data-i18n="history">Історія</span>
+      </button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
+        <span aria-hidden="true">⚙</span><span data-i18n="settings">Налаштування</span>
+      </button>
+    </nav>
+
+    <main id="mainContent">
+      <section class="panel is-active" id="panel-overview" role="tabpanel" tabindex="0" aria-labelledby="tab-overview">
+        <div class="page-heading">
+          <div><p class="eyebrow" data-i18n="liveWorkspace">Жива робоча область</p><h1 data-i18n="overviewTitle">Стан сортування</h1></div>
+          <button class="button button--quiet" id="btnReloadState" type="button"><span aria-hidden="true">↻</span> <span data-i18n="reload">Оновити</span></button>
+        </div>
+        <div class="metrics" aria-label="Зведення">
+          <article><span data-i18n="stations">PTL станції</span><strong id="metricStations">0</strong><small id="metricStationsMeta">—</small></article>
+          <article><span data-i18n="candidates">Кандидати</span><strong id="metricCandidates">0</strong><small data-i18n="freshRunner">свіжий Runner</small></article>
+          <article><span data-i18n="blocked">Заблоковані</span><strong id="metricBlocked">0</strong><small id="metricReadyBlocked">0 ready</small></article>
+          <article><span data-i18n="queue">Черга</span><strong id="metricQueue">0</strong><small data-i18n="manualOnly">лише вручну</small></article>
+          <article><span data-i18n="activeAssignments">Активні видачі</span><strong id="metricAssignments">0</strong><small data-i18n="reservedPtl">PTL зарезервовано</small></article>
+        </div>
+        <div class="workspace-grid">
+          <section class="work-surface">
+            <div class="surface-heading"><div><h2 data-i18n="ptlBoard">PTL дошка</h2><p data-i18n="ptlBoardHint">Один узгоджений знімок</p></div><input id="stationSearch" type="search" placeholder="PTL / QU / POZ" aria-label="Пошук PTL"></div>
+            <div class="station-list" id="stationList"></div>
+          </section>
+          <aside class="work-surface candidate-surface">
+            <div class="surface-heading"><div><h2 data-i18n="readyCandidates">Готові кандидати</h2><p data-i18n="queueExplicit">Додайте до черги явно</p></div></div>
+            <div class="candidate-list" id="candidateList"></div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="panel" id="panel-blocked" role="tabpanel" tabindex="0" hidden>
+        <div class="page-heading"><div><p class="eyebrow" data-i18n="exceptionDesk">Контроль винятків</p><h1 data-i18n="blockedTitle">Заблоковані квадранти</h1></div></div>
+        <form class="command-bar" id="blockedForm">
+          <label>QU<input id="blockedQu" required inputmode="numeric" autocomplete="off" placeholder="QU0000000001"></label>
+          <label>PTL<input id="blockedPtl" required autocomplete="off" placeholder="PTL001A"></label>
+          <label><span data-i18n="reason">Причина</span><select id="blockedReason"><option value="container_not_parked" data-i18n="containerNotParked">Контейнер не припарковано</option><option value="missing_items" data-i18n="missingItems">Бракує товару</option><option value="container_disappeared" data-i18n="containerDisappeared">Контейнер зник</option></select></label>
+          <label><span data-i18n="missingQty">Бракує</span><input id="blockedMissingQty" type="number" min="0" max="100000" value="0"></label>
+          <button class="button button--primary" id="btnAddBlocked" type="submit" data-i18n="addBlock">Додати блок</button>
+        </form>
+        <div class="record-list" id="blockedList"></div>
+      </section>
+
+      <section class="panel" id="panel-queue" role="tabpanel" tabindex="0" hidden>
+        <div class="page-heading"><div><p class="eyebrow" data-i18n="handoffDesk">Видача роботи</p><h1 data-i18n="queueTitle">Черга та сортувальники</h1></div></div>
+        <div class="queue-controls">
+          <form class="compact-form" id="sorterForm"><h2 data-i18n="confirmSorter">Підтвердити RFID → POZ</h2><label>RFID<input id="sorterRfid" required inputmode="numeric" autocomplete="off"></label><label>POZ<input id="sorterPoz" required autocomplete="off" placeholder="POZ0101"></label><label><span data-i18n="name">Імʼя</span><input id="sorterName" maxlength="80" autocomplete="off"></label><button class="button button--quiet" id="btnConfirmSorter" type="submit" data-i18n="saveMapping">Зберегти</button></form>
+          <form class="compact-form compact-form--issue" id="issueForm"><h2 data-i18n="issueWork">Видати наступний QU</h2><label>RFID<input id="issueRfid" required inputmode="numeric" autocomplete="off"></label><button class="button button--primary" id="btnIssue" type="submit" data-i18n="issue">Видати</button></form>
+        </div>
+        <div class="workspace-grid workspace-grid--queue">
+          <section class="work-surface"><div class="surface-heading"><h2 data-i18n="manualQueue">Ручна черга</h2></div><div class="record-list" id="queueList"></div></section>
+          <section class="work-surface"><div class="surface-heading"><h2 data-i18n="assignments">Видачі</h2></div><div class="record-list" id="assignmentList"></div></section>
+        </div>
+      </section>
+
+      <section class="panel" id="panel-history" role="tabpanel" tabindex="0" hidden>
+        <div class="page-heading"><div><p class="eyebrow" data-i18n="auditTrail">Аудит переходів</p><h1 data-i18n="historyTitle">Історія v2</h1></div><button class="button button--quiet" id="btnLoadHistory" type="button" data-i18n="reload">Оновити</button></div>
+        <div class="record-list history-list" id="historyList"></div>
+      </section>
+
+      <section class="panel" id="panel-settings" role="tabpanel" tabindex="0" hidden>
+        <div class="page-heading"><div><p class="eyebrow">QuLISTA v2</p><h1 data-i18n="settingsTitle">Система</h1></div></div>
+        <dl class="system-grid"><div><dt>Runtime ID</dt><dd id="settingsRuntime">—</dd></div><div><dt>Revision</dt><dd id="settingsRevision">—</dd></div><div><dt data-i18n="refreshStatus">Статус оновлення</dt><dd id="settingsRefresh">—</dd></div><div><dt data-i18n="storage">Сховище</dt><dd>SQLite / schema v2</dd></div></dl>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="access-layer" id="accessLayer" hidden>
+    <form class="access-dialog" id="accessForm" role="dialog" aria-modal="true" aria-labelledby="accessTitle">
+      <span class="brand__mark" aria-hidden="true">Q2</span><h2 id="accessTitle" data-i18n="accessTitle">Доступ до QuLISTA v2</h2><p data-i18n="accessHint">Введіть мережевий ключ для цієї вкладки.</p><label><span data-i18n="accessKey">Ключ доступу</span><input id="accessKey" type="password" autocomplete="off" required></label><button class="button button--primary" type="submit" data-i18n="enter">Увійти</button><p class="form-error" id="accessError"></p>
+    </form>
+  </div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
