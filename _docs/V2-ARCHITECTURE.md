@@ -126,4 +126,3 @@ untouched until all of these gates pass:
 4. static-file, authentication, validation, redaction, proxy, and failed-write
    security tests;
 5. offline portable build verification and a documented rollback to v1.
-

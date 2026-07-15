@@ -30,6 +30,7 @@ instance.workspace.replaceRuntimeEvidence({
 
 const server = instance.app.listen(port, '127.0.0.1');
 function close() {
+  server.closeAllConnections?.();
   server.close(() => {
     instance.close();
     process.exit(0);
@@ -37,4 +38,3 @@ function close() {
 }
 process.on('SIGTERM', close);
 process.on('SIGINT', close);
-

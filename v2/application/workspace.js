@@ -283,4 +283,3 @@ class Workspace {
 }
 
 module.exports = { CommandError, Workspace, hasSensitiveValue };
-

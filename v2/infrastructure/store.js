@@ -176,4 +176,3 @@ class V2Store {
 }
 
 module.exports = { RevisionConflictError, V2Store };
-

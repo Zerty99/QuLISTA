@@ -30,7 +30,6 @@ test('v2 dispatcher queues and issues a fresh candidate from one workspace', asy
   await expect(page.locator('#assignmentList')).toContainText('POZ0101');
   expect(errors).toEqual([]);
 });
-
 test('v2 blocked workflow and primary navigation are keyboard reachable', async ({ page }, testInfo) => {
   const errors = collectRuntimeErrors(page);
   await page.goto('/');
@@ -65,4 +64,3 @@ test('v2 dense workspace stays inside every supported viewport', async ({ page }
   expect(layout.mainRight).toBeLessThanOrEqual(layout.viewportWidth + 1);
   expect(errors).toEqual([]);
 });
-

@@ -174,3 +174,123 @@ test('v2 network mode protects API state while keeping only the shell public', a
     assert.equal(privateFile.status, 404);
   });
 });
+
+test('v2 typed commands move the queue, complete or release assignments, and remove blocks', async () => {
+  await withServer({}, async ({ baseUrl, workspace }) => {
+    const observedAt = '2026-07-15T10:00:00.000Z';
+    workspace.replaceRuntimeEvidence({
+      observedAt,
+      refresh: { status: 'ok', observedAt },
+      parking: [1, 2].map(number => ({
+        qu: `QU${number}`,
+        parkingPhase: 'CONSOLIDATED',
+        containersTotal: 1,
+        parkedContainers: 1,
+        containersInTransit: 0,
+        containersInWay: 0,
+        observedAt,
+      })),
+      dashboard: [{ ptl: 'PTL9A', status: 'empty', checkStatus: 'success', observedAt }],
+    });
+    let revision = workspace.snapshot().revision;
+
+    const block = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({
+        type: 'blocked.add', expectedRevision: revision,
+        payload: { qu: 'QU99', ptl: 'PTL99A', reason: 'missing_items', missingQty: 2 },
+      }),
+    });
+    revision = block.body.revision;
+    const blockId = block.body.work.blocked[0].id;
+
+    for (const qu of ['QU1', 'QU2']) {
+      const queued = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+        method: 'POST', body: JSON.stringify({ type: 'queue.add', expectedRevision: revision, payload: { qu } }),
+      });
+      assert.equal(queued.response.status, 200);
+      revision = queued.body.revision;
+    }
+    const secondId = workspace.snapshot().work.queue[1].id;
+    const moved = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({ type: 'queue.move', expectedRevision: revision, payload: { id: secondId, position: 1 } }),
+    });
+    assert.equal(moved.body.work.queue[0].qu, 'QU0000000002');
+    revision = moved.body.revision;
+
+    const mapped = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({ type: 'sorter.confirm', expectedRevision: revision, payload: { rfid: '55556666', poz: 'POZ0202' } }),
+    });
+    revision = mapped.body.revision;
+    const issued = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({ type: 'assignment.issue', expectedRevision: revision, payload: { rfid: '55556666', now: '2026-07-15T10:05:00.000Z' } }),
+    });
+    const assignmentId = issued.body.work.assignments[0].id;
+    revision = issued.body.revision;
+
+    const released = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({ type: 'assignment.release', expectedRevision: revision, payload: { id: assignmentId } }),
+    });
+    assert.equal(released.body.work.assignments[0].status, 'released');
+    assert.equal(released.body.work.queue.at(-1).qu, 'QU0000000002');
+    revision = released.body.revision;
+
+    const issuedAgain = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({ type: 'assignment.issue', expectedRevision: revision, payload: { rfid: '55556666', now: '2026-07-15T10:06:00.000Z' } }),
+    });
+    const completed = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({
+        type: 'assignment.complete', expectedRevision: issuedAgain.body.revision,
+        payload: { id: issuedAgain.body.work.assignments.find(item => item.status === 'assigned').id },
+      }),
+    });
+    assert.equal(completed.body.work.assignments.some(item => item.status === 'completed'), true);
+    revision = completed.body.revision;
+
+    const removed = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({ type: 'blocked.remove', expectedRevision: revision, payload: { id: blockId } }),
+    });
+    assert.equal(removed.body.work.blocked.length, 0);
+
+    const history = await jsonRequest(`${baseUrl}/api/v2/history?limit=3&offset=1`);
+    assert.equal(history.response.status, 200);
+    assert.equal(history.body.records.length, 3);
+    assert.equal(history.body.records.every(item => !Object.hasOwn(item, 'payloadJson')), true);
+  });
+});
+
+test('v2 API returns bounded machine errors for invalid JSON, rate limits, and domain preconditions', async () => {
+  await withServer({}, async ({ baseUrl }) => {
+    const invalidJson = await fetch(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{',
+    });
+    assert.equal(invalidJson.status, 400);
+    assert.equal((await invalidJson.json()).error.code, 'invalid_json');
+
+    const unknown = await jsonRequest(`${baseUrl}/api/v2/not-real`);
+    assert.equal(unknown.response.status, 404);
+
+    const noCandidate = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({ type: 'queue.add', expectedRevision: 0, payload: { qu: 'QU1' } }),
+    });
+    assert.equal(noCandidate.response.status, 422);
+    assert.equal(noCandidate.body.error.code, 'fresh_candidate_required');
+
+    const badMapping = await jsonRequest(`${baseUrl}/api/v2/commands`, {
+      method: 'POST', body: JSON.stringify({ type: 'sorter.confirm', expectedRevision: 0, payload: { rfid: 'abc', poz: 'POZ1' } }),
+    });
+    assert.equal(badMapping.response.status, 400);
+    assert.equal(badMapping.body.error.code, 'invalid_sorter_mapping');
+  });
+
+  await withServer({ rateLimit: 1 }, async ({ baseUrl }) => {
+    assert.equal((await jsonRequest(`${baseUrl}/api/v2/state`)).response.status, 200);
+    const limited = await jsonRequest(`${baseUrl}/api/v2/state`);
+    assert.equal(limited.response.status, 429);
+    assert.equal(limited.body.error.code, 'rate_limited');
+  });
+
+  assert.throws(
+    () => createV2App({ dataDir: path.join(os.tmpdir(), 'unused-v2'), localMode: false, accessKey: 'short' }),
+    /network_access_key_too_short/,
+  );
+});
