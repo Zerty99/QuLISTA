@@ -46,6 +46,9 @@ fixtures or documentation.
    routine unchanged PTL/PK polls or any credential-shaped value.
 8. As an administrator, I can import a validated v1 operational export into an
    empty v2 database and can keep using v1 until parity verification succeeds.
+9. As a dispatcher, I can open a missing-item block, read a normalized SISU
+   discrepancy report, search it, copy it, export CSV, or print it without
+   changing SISU or persisting the report.
 
 ## Runtime boundary
 
@@ -55,7 +58,7 @@ v2 browser (one application shell)
         +-- GET /api/v2/state --------> one revisioned operational snapshot
         +-- POST /api/v2/commands ----> validated explicit state transitions
         +-- POST /api/v2/refresh -----> one bounded upstream refresh batch
-        +-- GET /api/v2/events -------> optional state-change stream
+        +-- GET /api/v2/history ------> paged lifecycle events
                                            |
                                            +-- runtime PTL/PK evidence
                                            +-- SQLite durable workflow state
@@ -98,8 +101,9 @@ commands return HTTP 409 and the latest revision.
 
 ## Non-negotiable invariants
 
-- Background refresh can project candidates but cannot queue, reorder, issue,
-  complete, release, block, or close work on behalf of an operator.
+- Background refresh can project candidates and apply only the explicitly
+  evidence-driven blocked readiness/auto-closure rules. It cannot queue,
+  reorder, issue, complete, release, or create blocked work for an operator.
 - Assignment chooses the first explicit queue item and reserves only a PTL that
   a fresh successful check proves free.
 - A failed or stale PTL/Runner batch never replaces current evidence.
@@ -126,3 +130,8 @@ untouched until all of these gates pass:
 4. static-file, authentication, validation, redaction, proxy, and failed-write
    security tests;
 5. offline portable build verification and a documented rollback to v1.
+
+All five gates passed on 2026-07-15. The isolated output is generated under
+`_build/QuLISTA-v2-portable`; it contains bundled Node.js, production-only
+dependencies, an empty `data-v2/`, launchers, rollback instructions, and a
+SHA-256 build manifest. The existing v1 runtime and live `data/` remain separate.

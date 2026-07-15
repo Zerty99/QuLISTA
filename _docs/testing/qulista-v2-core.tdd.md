@@ -14,6 +14,10 @@ clean-slate contract in `_docs/V2-ARCHITECTURE.md`.
 - A confirmed RFID-to-POZ mapping receives only the first queued QU and only on
   a freshly proven free PTL.
 - A dispatcher adds and removes normalized blocked quadrants.
+- A successful stable refresh readies or auto-closes blocked work only from
+  fresh exact evidence and commits the transitions in one revision.
+- A dispatcher reads missing SKU discrepancies for a `missing_items` block,
+  including safe partial results, search, CSV, copy, and print.
 - An administrator imports only normalized operational state from a v1 schema-2
   export into an empty v2 database.
 - Failed PTL checks remain unknown and cannot prove automatic closure.
@@ -50,6 +54,11 @@ Checkpoint commits preserving the sequence are `eb1a721`, `46ae83f`,
 | 9 | Dispatcher queue/issue and blocked journeys work in Edge | `tests/v2-ui.spec.js` | E2E | PASS |
 | 10 | Layout does not overflow at 1440×900, 768×1024, or 390×844 | `tests/v2-ui.spec.js` | responsive E2E | PASS |
 | 11 | v1 import rejects incompatible/credential-shaped data and commits the normalized projection atomically | `tests/v2-import.test.js` | unit/integration/security | PASS |
+| 12 | Stable SISU refresh keeps the Bearer request-scoped, verifies Runner twice, and never promotes partial evidence | `tests/v2-refresh.test.js` | integration/security | PASS |
+| 13 | Successful refresh reconciles blocked readiness and exact-absence closure in the same durable revision | `tests/v2-refresh.test.js` | integration | PASS |
+| 14 | Missing-SKU collection uses exact SISU routes, strips URL secrets, supports safe partial results, and remains read-only | `tests/v2-missing-skus.test.js` | unit/integration/security | PASS |
+| 15 | Scanner workflow, search, CSV export, ARIA tabs, and responsive layout work at desktop, tablet, and mobile sizes | `tests/v2-ui.spec.js` | E2E/accessibility | PASS |
+| 16 | Portable builder emits only the v2 allowlist, bundled Node, empty data directory, launchers, and a hash manifest | `tests/v2-portable.test.js` | build/security | PASS |
 
 ## Coverage
 
@@ -59,14 +68,19 @@ Command:
 node --experimental-test-coverage --test tests/v2-*.test.js
 ```
 
-Result for v2 production modules after the migration slice: 99.07% lines,
-82.90% branches, and 97.39% functions.  All 21 Node tests passed.
+Final result for v2 production modules: 97.01% lines, 76.63% branches, and
+97.77% functions. All 33 Node tests passed. The final Edge matrix passed 11
+tests with four intentionally viewport-independent cases skipped, and
+`npm audit --omit=dev --audit-level=high` reported zero vulnerabilities.
 
-## Known gaps
+## Intentional boundaries
 
-This evidence covers the first runnable v2 vertical slice.  Full product parity
-still requires the typed SISU refresh adapters, missing-SKU/scanner workflow,
-portable packaging, and final cross-version migration and
-rollback verification.  The existing v1 `npm test` baseline also has one
-independent timeout failure in `tests/network-check.test.js`; no v2 test uses
-that live diagnostic path.
+- Missing-SKU is read-only: it never finalizes a quadrant or writes raw SISU
+  responses to disk.
+- Live SISU credentials are not fixtures. Exact routes, stable batches,
+  authorization failure, partial results, redaction, and response bounds are
+  verified with isolated typed adapters.
+- QuLISTA v1 remains the rollback runtime; v2 never reads or overwrites its live
+  `data/` directory.
+- The existing v1 `npm test` baseline has one independent timeout in
+  `tests/network-check.test.js`; no v2 path uses that live diagnostic.
