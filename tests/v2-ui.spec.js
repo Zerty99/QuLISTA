@@ -65,6 +65,9 @@ test('v2 blocked workflow and primary navigation are keyboard reachable', async 
   await blockedTab.focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#panel-blocked')).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#panel-queue')).toBeVisible();
+  await blockedTab.click();
 
   const suffix = testInfo.project.name === 'desktop' ? '42' : testInfo.project.name === 'tablet' ? '43' : '44';
   await page.locator('#blockedQu').fill(`QU${suffix}`);
@@ -76,20 +79,21 @@ test('v2 blocked workflow and primary navigation are keyboard reachable', async 
 });
 
 test('v2 missing-item block opens an in-memory scanner report with search and CSV export', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'Scanner behavior is viewport-independent');
   const errors = collectRuntimeErrors(page);
   const bearer = 'Bearer eyJhbGciOiJub25lIn0.eyJleHAiOjk5OTk5OTk5OTl9.signature';
+  const suffix = testInfo.project.name === 'desktop' ? '82' : testInfo.project.name === 'tablet' ? '83' : '84';
+  const expectedQu = `QU${suffix.padStart(10, '0')}`;
   await page.goto('/');
   await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
   await page.evaluate(value => sessionStorage.setItem('qulista_v2_sisu_bearer', value), bearer);
 
   await page.getByRole('tab', { name: /Заблоковані|Zablokowane|Заблокированные/ }).click();
-  await page.locator('#blockedQu').fill('QU82');
-  await page.locator('#blockedPtl').fill('PTL82A');
+  await page.locator('#blockedQu').fill(`QU${suffix}`);
+  await page.locator('#blockedPtl').fill(`PTL${suffix}A`);
   await page.locator('#blockedReason').selectOption('missing_items');
   await page.locator('#blockedMissingQty').fill('2');
   await page.locator('#btnAddBlocked').click();
-  await page.locator('[data-action="missing-skus"]').click();
+  await page.locator('#blockedList .record-row').filter({ hasText: expectedQu }).locator('[data-action="missing-skus"]').click();
 
   await expect(page.locator('#panel-scanner')).toBeVisible();
   await expect(page.locator('#scannerSummary')).toContainText('2');
@@ -102,7 +106,7 @@ test('v2 missing-item block opens an in-memory scanner report with search and CS
   const downloadPromise = page.waitForEvent('download');
   await page.locator('#btnScannerCsv').click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^qulista-missing-QU0000000082\.csv$/);
+  expect(download.suggestedFilename()).toBe(`qulista-missing-${expectedQu}.csv`);
   expect(errors).toEqual([]);
 });
 

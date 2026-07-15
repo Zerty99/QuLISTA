@@ -32,19 +32,22 @@
     </header>
 
     <nav class="tabs" role="tablist" aria-label="Розділи QuLISTA">
-      <button class="tab is-active" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+      <button class="tab is-active" id="tab-overview" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview" tabindex="0">
         <span aria-hidden="true">◫</span><span data-i18n="overview">Огляд</span>
       </button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-blocked" data-tab="blocked">
+      <button class="tab" id="tab-blocked" role="tab" aria-selected="false" aria-controls="panel-blocked" data-tab="blocked" tabindex="-1">
         <span aria-hidden="true">!</span><span data-i18n="blocked">Заблоковані</span><b id="blockedNavCount">0</b>
       </button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-queue" data-tab="queue">
+      <button class="tab" id="tab-queue" role="tab" aria-selected="false" aria-controls="panel-queue" data-tab="queue" tabindex="-1">
         <span aria-hidden="true">↳</span><span data-i18n="queue">Черга</span><b id="queueNavCount">0</b>
       </button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-history" data-tab="history">
+      <button class="tab" id="tab-scanner" role="tab" aria-selected="false" aria-controls="panel-scanner" data-tab="scanner" tabindex="-1">
+        <span aria-hidden="true">⌁</span><span data-i18n="scanner">Сканер</span>
+      </button>
+      <button class="tab" id="tab-history" role="tab" aria-selected="false" aria-controls="panel-history" data-tab="history" tabindex="-1">
         <span aria-hidden="true">↻</span><span data-i18n="history">Історія</span>
       </button>
-      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
+      <button class="tab" id="tab-settings" role="tab" aria-selected="false" aria-controls="panel-settings" data-tab="settings" tabindex="-1">
         <span aria-hidden="true">⚙</span><span data-i18n="settings">Налаштування</span>
       </button>
     </nav>
@@ -77,7 +80,7 @@
         </div>
       </section>
 
-      <section class="panel" id="panel-blocked" role="tabpanel" tabindex="0" hidden>
+      <section class="panel" id="panel-blocked" role="tabpanel" tabindex="0" aria-labelledby="tab-blocked" hidden>
         <div class="page-heading"><div><p class="eyebrow" data-i18n="exceptionDesk">Контроль винятків</p><h1 data-i18n="blockedTitle">Заблоковані квадранти</h1></div></div>
         <form class="command-bar" id="blockedForm">
           <label>QU<input id="blockedQu" required inputmode="numeric" autocomplete="off" placeholder="QU0000000001"></label>
@@ -89,7 +92,7 @@
         <div class="record-list" id="blockedList"></div>
       </section>
 
-      <section class="panel" id="panel-queue" role="tabpanel" tabindex="0" hidden>
+      <section class="panel" id="panel-queue" role="tabpanel" tabindex="0" aria-labelledby="tab-queue" hidden>
         <div class="page-heading"><div><p class="eyebrow" data-i18n="handoffDesk">Видача роботи</p><h1 data-i18n="queueTitle">Черга та сортувальники</h1></div></div>
         <div class="queue-controls">
           <form class="compact-form" id="sorterForm"><h2 data-i18n="confirmSorter">Підтвердити RFID → POZ</h2><label>RFID<input id="sorterRfid" required inputmode="numeric" autocomplete="off"></label><label>POZ<input id="sorterPoz" required autocomplete="off" placeholder="POZ0101"></label><label><span data-i18n="name">Імʼя</span><input id="sorterName" maxlength="80" autocomplete="off"></label><button class="button button--quiet" id="btnConfirmSorter" type="submit" data-i18n="saveMapping">Зберегти</button></form>
@@ -101,12 +104,46 @@
         </div>
       </section>
 
-      <section class="panel" id="panel-history" role="tabpanel" tabindex="0" hidden>
+      <section class="panel" id="panel-scanner" role="tabpanel" tabindex="0" aria-labelledby="tab-scanner" hidden>
+        <div class="page-heading scanner-heading">
+          <div><p class="eyebrow" data-i18n="scannerDesk">Пошук розбіжностей</p><h1 data-i18n="scannerTitle">Відсутні SKU</h1></div>
+          <div class="page-actions">
+            <button class="button button--quiet" id="btnScannerRefresh" type="button" data-i18n="reload">Оновити вигляд</button>
+            <button class="button button--quiet" id="btnScannerCopy" type="button" data-i18n="copy">Копіювати</button>
+            <button class="button button--quiet" id="btnScannerCsv" type="button">CSV</button>
+            <button class="button button--primary" id="btnScannerPrint" type="button" data-i18n="print">Друк</button>
+          </div>
+        </div>
+        <div class="scanner-empty" id="scannerEmpty" data-i18n="scannerEmpty">Відкрийте звіт із блокування «Бракує товару».</div>
+        <div class="scanner-report" id="scannerReport" hidden>
+          <div class="scanner-report__identity">
+            <div><span>PTL / QU</span><strong class="mono" id="scannerIdentity">—</strong></div>
+            <div><span data-i18n="fetchedAt">Отримано</span><strong id="scannerFetchedAt">—</strong></div>
+            <span class="record-row__status" id="scannerCompleteness" data-complete="true">—</span>
+          </div>
+          <div class="scanner-summary" id="scannerSummary">
+            <article><span data-i18n="walls">Стіни</span><strong id="scannerWalls">0</strong></article>
+            <article><span data-i18n="orders">Замовлення</span><strong id="scannerOrders">0</strong></article>
+            <article><span>SKU</span><strong id="scannerSkus">0</strong></article>
+            <article><span data-i18n="missingUnits">Відсутні одиниці</span><strong id="scannerMissingUnits">0</strong></article>
+          </div>
+          <label class="scanner-search"><span data-i18n="searchOrderSku">Пошук за стіною, замовленням або SKU</span><input id="scannerSearch" type="search" autocomplete="off" placeholder="WU / ORDER / SKU"></label>
+          <div class="scanner-errors" id="scannerErrors" role="status"></div>
+          <div class="scanner-table-wrap">
+            <table class="scanner-table">
+              <thead><tr><th data-i18n="wall">Стіна</th><th data-i18n="cell">Комірка</th><th data-i18n="order">Замовлення</th><th>SKU</th><th data-i18n="expected">Має бути</th><th data-i18n="scanned">Пересортовано</th><th data-i18n="missing">Бракує</th></tr></thead>
+              <tbody id="scannerTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="panel-history" role="tabpanel" tabindex="0" aria-labelledby="tab-history" hidden>
         <div class="page-heading"><div><p class="eyebrow" data-i18n="auditTrail">Аудит переходів</p><h1 data-i18n="historyTitle">Історія v2</h1></div><button class="button button--quiet" id="btnLoadHistory" type="button" data-i18n="reload">Оновити</button></div>
         <div class="record-list history-list" id="historyList"></div>
       </section>
 
-      <section class="panel" id="panel-settings" role="tabpanel" tabindex="0" hidden>
+      <section class="panel" id="panel-settings" role="tabpanel" tabindex="0" aria-labelledby="tab-settings" hidden>
         <div class="page-heading"><div><p class="eyebrow">QuLISTA v2</p><h1 data-i18n="settingsTitle">Система</h1></div></div>
         <dl class="system-grid"><div><dt>Runtime ID</dt><dd id="settingsRuntime">—</dd></div><div><dt>Revision</dt><dd id="settingsRevision">—</dd></div><div><dt data-i18n="refreshStatus">Статус оновлення</dt><dd id="settingsRefresh">—</dd></div><div><dt data-i18n="storage">Сховище</dt><dd>SQLite / schema v2</dd></div></dl>
         <form class="sisu-panel" id="sisuRefreshForm">

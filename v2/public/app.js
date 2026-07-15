@@ -26,6 +26,10 @@
       exportFile: 'JSON export v1', import: 'Імпортувати', imported: 'Дані v1 імпортовано', fileTooLarge: 'Файл завеликий (максимум 12 MB)',
       liveSources: 'Живі джерела', sisuConnection: 'SISU та Runner', sisuHint: 'Bearer зберігається лише в цій вкладці. Один refresh перевіряє повний PTL snapshot і двічі читає Runner.',
       disconnect: 'Відключити', sisuRefreshed: 'SISU та Runner оновлено', sisuTokenRequired: 'Вставте дійсний SISU Bearer', sisuDisconnected: 'SISU відключено для цієї вкладки',
+      scanner: 'Сканер', scannerDesk: 'Пошук розбіжностей', scannerTitle: 'Відсутні SKU', scannerEmpty: 'Відкрийте звіт із блокування «Бракує товару».',
+      missingSkuAction: 'Відсутні SKU', copy: 'Копіювати', print: 'Друк', fetchedAt: 'Отримано', walls: 'Стіни', orders: 'Замовлення', missingUnits: 'Відсутні одиниці',
+      searchOrderSku: 'Пошук за стіною, замовленням або SKU', wall: 'Стіна', cell: 'Комірка', order: 'Замовлення', expected: 'Має бути', scanned: 'Пересортовано', missing: 'Бракує',
+      reportComplete: 'Повний звіт', reportPartial: 'Неповний звіт', reportErrors: 'Часткові помилки', copied: 'Список скопійовано', csvReady: 'CSV підготовлено',
     },
     pl: {
       overview: 'Przegląd', blocked: 'Zablokowane', queue: 'Kolejka', history: 'Historia', settings: 'Ustawienia',
@@ -45,6 +49,10 @@
       exportFile: 'JSON export v1', import: 'Importuj', imported: 'Dane v1 zaimportowane', fileTooLarge: 'Plik jest za duży (maksymalnie 12 MB)',
       liveSources: 'Źródła live', sisuConnection: 'SISU i Runner', sisuHint: 'Bearer jest przechowywany tylko w tej karcie. Jeden refresh sprawdza pełny snapshot PTL i dwa razy czyta Runner.',
       disconnect: 'Rozłącz', sisuRefreshed: 'SISU i Runner odświeżone', sisuTokenRequired: 'Wklej prawidłowy SISU Bearer', sisuDisconnected: 'SISU odłączone w tej karcie',
+      scanner: 'Skaner', scannerDesk: 'Wyszukiwanie rozbieżności', scannerTitle: 'Brakujące SKU', scannerEmpty: 'Otwórz raport z blokady „Brak towaru”.',
+      missingSkuAction: 'Brakujące SKU', copy: 'Kopiuj', print: 'Drukuj', fetchedAt: 'Pobrano', walls: 'Ściany', orders: 'Zamówienia', missingUnits: 'Brakujące sztuki',
+      searchOrderSku: 'Szukaj po ścianie, zamówieniu lub SKU', wall: 'Ściana', cell: 'Komórka', order: 'Zamówienie', expected: 'Oczekiwane', scanned: 'Przesortowane', missing: 'Brakuje',
+      reportComplete: 'Pełny raport', reportPartial: 'Niepełny raport', reportErrors: 'Błędy częściowe', copied: 'Lista skopiowana', csvReady: 'CSV przygotowany',
     },
     ru: {
       overview: 'Обзор', blocked: 'Заблокированные', queue: 'Очередь', history: 'История', settings: 'Настройки',
@@ -64,6 +72,10 @@
       exportFile: 'JSON export v1', import: 'Импортировать', imported: 'Данные v1 импортированы', fileTooLarge: 'Файл слишком большой (максимум 12 MB)',
       liveSources: 'Живые источники', sisuConnection: 'SISU и Runner', sisuHint: 'Bearer хранится только в этой вкладке. Один refresh проверяет полный снимок PTL и дважды читает Runner.',
       disconnect: 'Отключить', sisuRefreshed: 'SISU и Runner обновлены', sisuTokenRequired: 'Вставьте корректный SISU Bearer', sisuDisconnected: 'SISU отключён для этой вкладки',
+      scanner: 'Сканер', scannerDesk: 'Поиск расхождений', scannerTitle: 'Отсутствующие SKU', scannerEmpty: 'Откройте отчёт из блокировки «Не хватает товара».',
+      missingSkuAction: 'Отсутствующие SKU', copy: 'Копировать', print: 'Печать', fetchedAt: 'Получено', walls: 'Стены', orders: 'Заказы', missingUnits: 'Недостающие единицы',
+      searchOrderSku: 'Поиск по стене, заказу или SKU', wall: 'Стена', cell: 'Ячейка', order: 'Заказ', expected: 'Должно быть', scanned: 'Пересортировано', missing: 'Не хватает',
+      reportComplete: 'Полный отчёт', reportPartial: 'Неполный отчёт', reportErrors: 'Частичные ошибки', copied: 'Список скопирован', csvReady: 'CSV подготовлен',
     },
   };
 
@@ -71,6 +83,9 @@
   if (!messages[language]) language = 'uk';
   let snapshot = null;
   let historyLoaded = false;
+  let scannerReport = null;
+  let scannerBlockedId = '';
+  let scannerLoading = false;
   let toastTimer = null;
 
   const $ = selector => document.querySelector(selector);
@@ -258,6 +273,155 @@
     list.replaceChildren(candidates.length ? fragment : emptyState());
   }
 
+  function scannerRows() {
+    if (!scannerReport) return [];
+    return (scannerReport.walls || []).flatMap(wall => (wall.items || []).map(item => ({
+      wallCode: wall.code,
+      ...item,
+    })));
+  }
+
+  function renderScanner() {
+    const empty = $('#scannerEmpty');
+    const report = $('#scannerReport');
+    const refresh = $('#btnScannerRefresh');
+    const copy = $('#btnScannerCopy');
+    const csv = $('#btnScannerCsv');
+    const print = $('#btnScannerPrint');
+    const hasReport = Boolean(scannerReport);
+    empty.hidden = hasReport;
+    report.hidden = !hasReport;
+    refresh.disabled = !scannerBlockedId || scannerLoading;
+    copy.disabled = !hasReport;
+    csv.disabled = !hasReport;
+    print.disabled = !hasReport;
+    if (!hasReport) return;
+
+    $('#scannerIdentity').textContent = `${scannerReport.ptl} · ${scannerReport.qu}`;
+    $('#scannerFetchedAt').textContent = scannerReport.fetchedAt ? new Date(scannerReport.fetchedAt).toLocaleString() : '—';
+    const completeness = $('#scannerCompleteness');
+    completeness.dataset.complete = String(scannerReport.complete === true);
+    completeness.classList.toggle('is-warning', scannerReport.complete !== true);
+    completeness.textContent = t(scannerReport.complete === true ? 'reportComplete' : 'reportPartial');
+    $('#scannerWalls').textContent = String(scannerReport.summary?.wallsWithIncidences || 0);
+    $('#scannerOrders').textContent = String(scannerReport.summary?.ordersWithIncidences || 0);
+    $('#scannerSkus').textContent = String(scannerReport.summary?.uniqueSkus || 0);
+    $('#scannerMissingUnits').textContent = String(scannerReport.summary?.missingUnits || 0);
+
+    const errors = Array.isArray(scannerReport.errors) ? scannerReport.errors : [];
+    $('#scannerErrors').textContent = errors.length
+      ? `${t('reportErrors')}: ${errors.map(item => [item.wallCode, item.cellPosition, item.code].filter(Boolean).join(' / ')).join('; ')}`
+      : '';
+
+    const query = $('#scannerSearch').value.trim().toUpperCase();
+    const rows = scannerRows().filter(item => !query || [item.wallCode, item.cellPosition, item.orderId, item.sku]
+      .some(value => String(value || '').toUpperCase().includes(query)));
+    const body = $('#scannerTableBody');
+    const fragment = document.createDocumentFragment();
+    for (const item of rows) {
+      const row = document.createElement('tr');
+      for (const value of [
+        item.wallCode, item.cellPosition, item.orderId, item.sku,
+        item.expectedQuantity, item.scannedQuantity, item.missingQuantity,
+      ]) row.append(node('td', '', value));
+      row.children[0].className = 'mono';
+      row.children[3].className = 'mono';
+      row.children[6].className = 'scanner-table__missing';
+      fragment.append(row);
+    }
+    if (!rows.length) {
+      const row = document.createElement('tr');
+      const cell = node('td', 'scanner-table__empty', t('empty'));
+      cell.colSpan = 7;
+      row.append(cell);
+      fragment.append(row);
+    }
+    body.replaceChildren(fragment);
+  }
+
+  async function loadMissingSkus(blockedId) {
+    if (scannerLoading) return;
+    const authorization = readSessionValue(SISU_BEARER_KEY);
+    if (!/^Bearer\s+eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization)) {
+      activateTab('settings');
+      showToast(t('sisuTokenRequired'), true);
+      $('#sisuBearer').focus();
+      return;
+    }
+    scannerBlockedId = blockedId;
+    scannerLoading = true;
+    renderBlocked();
+    renderScanner();
+    try {
+      const result = await api('/api/v2/missing-skus', {
+        method: 'POST',
+        headers: { 'X-QuLISTA-SISU-Authorization': authorization },
+        body: JSON.stringify({
+          blockedId,
+          ffmCenterCode: localStorage.getItem(SISU_CENTER_KEY) || 'ZARAPOL',
+        }),
+      });
+      scannerReport = result.report;
+      $('#scannerSearch').value = '';
+      activateTab('scanner');
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) writeSessionValue(SISU_BEARER_KEY, '');
+      if (error.message !== 'access_required') showToast(error.message, true);
+    } finally {
+      scannerLoading = false;
+      renderBlocked();
+      renderScanner();
+    }
+  }
+
+  function scannerText(separator = '\t') {
+    const headers = [t('wall'), t('cell'), t('order'), 'SKU', t('expected'), t('scanned'), t('missing')];
+    const rows = scannerRows().map(item => [
+      item.wallCode, item.cellPosition, item.orderId, item.sku,
+      item.expectedQuantity, item.scannedQuantity, item.missingQuantity,
+    ]);
+    return [headers, ...rows].map(row => row.join(separator)).join('\n');
+  }
+
+  function csvValue(value) {
+    let text = String(value ?? '');
+    if (/^[=+\-@]/.test(text)) text = `'${text}`;
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  function exportScannerCsv() {
+    if (!scannerReport) return;
+    const rows = scannerText('\t').split('\n').map(line => line.split('\t').map(csvValue).join(','));
+    const blob = new Blob([`\uFEFF${rows.join('\r\n')}`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `qulista-missing-${scannerReport.qu}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    showToast(t('csvReady'));
+  }
+
+  async function copyScannerText() {
+    const text = scannerText();
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.setAttribute('readonly', '');
+    field.style.position = 'fixed';
+    field.style.opacity = '0';
+    document.body.append(field);
+    field.select();
+    const copied = document.execCommand('copy');
+    field.remove();
+    if (!copied) throw new Error('clipboard_unavailable');
+  }
+
   function renderBlocked() {
     const list = $('#blockedList');
     const fragment = document.createDocumentFragment();
@@ -266,7 +430,14 @@
       const code = node('div'); code.append(node('strong', 'mono', item.qu)); code.append(node('p', '', item.ptl));
       const reason = node('div'); reason.append(node('strong', '', t(item.reason === 'container_not_parked' ? 'containerNotParked' : item.reason === 'missing_items' ? 'missingItems' : 'containerDisappeared'))); reason.append(node('p', '', item.physicalPtl || item.ptl));
       row.append(code, reason, node('span', `record-row__status ${item.readyForResort ? '' : 'is-warning'}`, item.readyForResort ? t('ready') : t('blockedStatus')));
-      const actions = node('div', 'record-actions'); const remove = node('button', 'button button--danger button--small', t('remove')); remove.type = 'button';
+      const actions = node('div', 'record-actions');
+      if (item.reason === 'missing_items') {
+        const missing = node('button', 'button button--quiet button--small', scannerLoading && scannerBlockedId === item.id ? '…' : t('missingSkuAction'));
+        missing.type = 'button'; missing.dataset.action = 'missing-skus'; missing.disabled = scannerLoading;
+        missing.addEventListener('click', () => loadMissingSkus(item.id));
+        actions.append(missing);
+      }
+      const remove = node('button', 'button button--danger button--small', t('remove')); remove.type = 'button';
       remove.addEventListener('click', () => command('blocked.remove', { id: item.id }).catch(() => {})); actions.append(remove); row.append(actions); fragment.append(row);
     }
     list.replaceChildren(snapshot.work.blocked.length ? fragment : emptyState());
@@ -317,7 +488,7 @@
 
   function render() {
     if (!snapshot) return;
-    applyLanguage(); renderRuntime(); renderMetrics(); renderStations(); renderCandidates(); renderBlocked(); renderQueue();
+    applyLanguage(); renderRuntime(); renderMetrics(); renderStations(); renderCandidates(); renderBlocked(); renderQueue(); renderScanner();
   }
 
   async function loadHistory() {
@@ -332,16 +503,32 @@
     } catch (error) { if (error.message !== 'access_required') showToast(error.message, true); }
   }
 
-  function activateTab(name) {
+  function activateTab(name, options = {}) {
     document.querySelectorAll('[role="tab"]').forEach(tab => {
-      const active = tab.dataset.tab === name; tab.classList.toggle('is-active', active); tab.setAttribute('aria-selected', String(active));
+      const active = tab.dataset.tab === name;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      if (active && options.focus) tab.focus();
     });
     document.querySelectorAll('[role="tabpanel"]').forEach(panel => { panel.hidden = panel.id !== `panel-${name}`; });
     if (name === 'history' && !historyLoaded) loadHistory();
   }
 
   document.querySelectorAll('[role="tab"]').forEach(tab => tab.addEventListener('click', () => activateTab(tab.dataset.tab)));
+  $('.tabs').addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    const current = tabs.indexOf(document.activeElement);
+    if (current < 0) return;
+    event.preventDefault();
+    const target = event.key === 'Home' ? 0
+      : event.key === 'End' ? tabs.length - 1
+        : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    activateTab(tabs[target].dataset.tab, { focus: true });
+  });
   $('#stationSearch').addEventListener('input', renderStations);
+  $('#scannerSearch').addEventListener('input', renderScanner);
   $('#btnReloadState').addEventListener('click', loadState);
   $('#btnRefreshSisuTop').addEventListener('click', async () => {
     if (!readSessionValue(SISU_BEARER_KEY)) {
@@ -353,6 +540,18 @@
     await refreshSisu();
   });
   $('#btnLoadHistory').addEventListener('click', loadHistory);
+  $('#btnScannerRefresh').addEventListener('click', () => { if (scannerBlockedId) loadMissingSkus(scannerBlockedId); });
+  $('#btnScannerCopy').addEventListener('click', async () => {
+    if (!scannerReport) return;
+    try {
+      await copyScannerText();
+      showToast(t('copied'));
+    } catch {
+      showToast('clipboard_unavailable', true);
+    }
+  });
+  $('#btnScannerCsv').addEventListener('click', exportScannerCsv);
+  $('#btnScannerPrint').addEventListener('click', () => { if (scannerReport) window.print(); });
   $('#languageSelect').addEventListener('change', event => { language = event.target.value; localStorage.setItem(LANGUAGE_KEY, language); render(); if (historyLoaded) loadHistory(); });
   $('#blockedForm').addEventListener('submit', async event => {
     event.preventDefault();

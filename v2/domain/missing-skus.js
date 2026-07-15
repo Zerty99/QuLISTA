@@ -15,7 +15,7 @@ function contractError(code) {
 }
 
 function normalizeText(value, maxLength = MAX_TEXT_LENGTH) {
-  return String(value ?? '').trim().slice(0, maxLength);
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, maxLength);
 }
 
 function normalizeCount(value) {
