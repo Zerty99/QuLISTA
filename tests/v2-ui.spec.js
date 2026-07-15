@@ -75,6 +75,37 @@ test('v2 blocked workflow and primary navigation are keyboard reachable', async 
   expect(errors).toEqual([]);
 });
 
+test('v2 missing-item block opens an in-memory scanner report with search and CSV export', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Scanner behavior is viewport-independent');
+  const errors = collectRuntimeErrors(page);
+  const bearer = 'Bearer eyJhbGciOiJub25lIn0.eyJleHAiOjk5OTk5OTk5OTl9.signature';
+  await page.goto('/');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
+  await page.evaluate(value => sessionStorage.setItem('qulista_v2_sisu_bearer', value), bearer);
+
+  await page.getByRole('tab', { name: /Заблоковані|Zablokowane|Заблокированные/ }).click();
+  await page.locator('#blockedQu').fill('QU82');
+  await page.locator('#blockedPtl').fill('PTL82A');
+  await page.locator('#blockedReason').selectOption('missing_items');
+  await page.locator('#blockedMissingQty').fill('2');
+  await page.locator('#btnAddBlocked').click();
+  await page.locator('[data-action="missing-skus"]').click();
+
+  await expect(page.locator('#panel-scanner')).toBeVisible();
+  await expect(page.locator('#scannerSummary')).toContainText('2');
+  await expect(page.locator('#scannerTableBody')).toContainText('0123/456/800');
+  await expect(page.locator('#scannerCompleteness')).toHaveAttribute('data-complete', 'false');
+
+  await page.locator('#scannerSearch').fill('no-match');
+  await expect(page.locator('#scannerTableBody')).not.toContainText('0123/456/800');
+  await page.locator('#scannerSearch').fill('ORDER-3');
+  const downloadPromise = page.waitForEvent('download');
+  await page.locator('#btnScannerCsv').click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^qulista-missing-QU0000000082\.csv$/);
+  expect(errors).toEqual([]);
+});
+
 test('v2 dense workspace stays inside every supported viewport', async ({ page }) => {
   const errors = collectRuntimeErrors(page);
   await page.goto('/');

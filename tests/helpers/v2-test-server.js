@@ -28,6 +28,36 @@ const instance = createV2App({
         ],
       };
     },
+    async missingSkus({ ptl, qu }) {
+      return {
+        ptl,
+        qu,
+        fetchedAt: new Date().toISOString(),
+        complete: false,
+        summary: {
+          wallsWithIncidences: 1,
+          ordersWithIncidences: 1,
+          uniqueSkus: 1,
+          missingUnits: 2,
+        },
+        walls: [{
+          code: 'WU100',
+          color: 'BLUE',
+          incidenceCount: 1,
+          missingUnits: 2,
+          items: [{
+            cellPosition: '3',
+            orderId: 'ORDER-3',
+            sku: '0123/456/800',
+            skuImageUrl: '',
+            expectedQuantity: 3,
+            scannedQuantity: 1,
+            missingQuantity: 2,
+          }],
+        }],
+        errors: [{ scope: 'wall', wallCode: 'WU200', code: 'sisu_request_failed' }],
+      };
+    },
   },
 });
 const observedAt = new Date().toISOString();
