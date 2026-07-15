@@ -9,6 +9,7 @@ const path = require('node:path');
 
 const { collectMissingSkuReport } = require('../v2/domain/missing-skus');
 const { createV2App } = require('../v2/http/create-app');
+const { createSisuClient } = require('../v2/infrastructure/sisu-client');
 
 const CONTEXT = {
   ptl: 'PTL082A',
@@ -188,4 +189,41 @@ test('v2 missing-SKU API is read-only, block-bound, and keeps Bearer request-sco
     assert.equal((await wrongReason.json()).error.code, 'missing_sku_block_required');
     assert.equal(received.length, 1);
   });
+});
+
+test('v2 typed SISU client uses only the exact missing-SKU GET and POST routes', async () => {
+  const calls = [];
+  const client = createSisuClient({
+    now: () => CONTEXT.fetchedAt,
+    fetchImpl: async (url, options) => {
+      calls.push({ url: String(url), options });
+      const pathname = new URL(url).pathname;
+      const payload = pathname.endsWith('/PTL082A') ? operation() : {
+        totalItemsWithIncidences: 0,
+        totalOrdersWithIncidences: 0,
+        walls: [],
+      };
+      const body = JSON.stringify(payload);
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)) },
+      });
+    },
+  });
+
+  const report = await client.missingSkus({
+    authorization: BEARER,
+    ptl: CONTEXT.ptl,
+    qu: CONTEXT.qu,
+    ffmCenterCode: CONTEXT.ffmCenterCode,
+  });
+
+  assert.equal(report.complete, true);
+  assert.deepEqual(calls.map(call => [call.options.method, new URL(call.url).pathname]), [
+    ['GET', '/sorting-ptl-api/v1/sorting/PTL082A'],
+    ['POST', '/sorting-ptl-api/v1/sorting/walls/summary'],
+  ]);
+  assert.equal(calls[0].options.body, undefined);
+  assert.equal(calls[0].options.headers.Authorization, BEARER);
+  assert.equal(JSON.stringify(report).includes(BEARER), false);
 });
