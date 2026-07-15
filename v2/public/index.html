@@ -106,6 +106,11 @@
       <section class="panel" id="panel-settings" role="tabpanel" tabindex="0" hidden>
         <div class="page-heading"><div><p class="eyebrow">QuLISTA v2</p><h1 data-i18n="settingsTitle">Система</h1></div></div>
         <dl class="system-grid"><div><dt>Runtime ID</dt><dd id="settingsRuntime">—</dd></div><div><dt>Revision</dt><dd id="settingsRevision">—</dd></div><div><dt data-i18n="refreshStatus">Статус оновлення</dt><dd id="settingsRefresh">—</dd></div><div><dt data-i18n="storage">Сховище</dt><dd>SQLite / schema v2</dd></div></dl>
+        <form class="import-panel" id="v1ImportForm">
+          <div><p class="eyebrow" data-i18n="migration">Міграція</p><h2 data-i18n="importV1">Імпорт експорту QuLISTA v1</h2><p data-i18n="importV1Hint">Працює лише для порожньої бази v2. Історія перевірок і raw-дані не переносяться.</p></div>
+          <label><span data-i18n="exportFile">JSON export v1</span><input id="v1ImportFile" type="file" accept="application/json,.json" required></label>
+          <button class="button button--primary" type="submit" data-i18n="import">Імпортувати</button>
+        </form>
       </section>
     </main>
   </div>

@@ -65,6 +65,13 @@ function createV2App(options = {}) {
   });
 
   app.use('/api/v2', createRateLimit({ max: options.rateLimit || 240 }));
+  app.post('/api/v2/import/v1', express.json({ limit: '12mb', strict: true }), (req, res, next) => {
+    try {
+      res.json(workspace.importV1Backup(req.body));
+    } catch (error) {
+      next(error);
+    }
+  });
   app.use('/api/v2', express.json({ limit: '256kb', strict: true }));
 
   app.get('/api/v2/state', (req, res) => res.json(workspace.snapshot()));

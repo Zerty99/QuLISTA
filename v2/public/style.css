@@ -126,6 +126,9 @@ input, select { width: 100%; min-width: 0; min-height: 38px; border: 1px solid #
 .system-grid > div { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .system-grid dt { margin-bottom: 8px; color: var(--muted); font-size: 11px; font-weight: 800; text-transform: uppercase; }
 .system-grid dd { margin: 0; overflow-wrap: anywhere; font-family: Consolas, monospace; font-size: 13px; }
+.import-panel { min-width: 0; display: grid; grid-template-columns: minmax(260px, 1fr) minmax(220px, .8fr) auto; align-items: end; gap: 14px; margin-top: 14px; padding: 18px; border: 1px solid var(--line); border-top: 3px solid var(--amber); border-radius: var(--radius); background: var(--surface); }
+.import-panel h2 { margin-bottom: 5px; }
+.import-panel p:last-child { margin: 0; color: var(--muted); font-size: 12px; }
 
 .toast { position: fixed; z-index: 80; right: 18px; bottom: 18px; max-width: min(420px, calc(100vw - 36px)); transform: translateY(20px); opacity: 0; pointer-events: none; padding: 11px 14px; border-radius: 7px; color: white; background: var(--nav); box-shadow: 0 10px 30px rgba(0,0,0,.2); transition: opacity .16s ease, transform .16s ease; }
 .toast.is-visible { transform: translateY(0); opacity: 1; }
@@ -178,6 +181,7 @@ input, select { width: 100%; min-width: 0; min-height: 38px; border: 1px solid #
   .record-actions .button { flex: 1; }
   .history-list .record-row { grid-template-columns: 1fr; }
   .system-grid { grid-template-columns: 1fr; }
+  .import-panel { grid-template-columns: 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {

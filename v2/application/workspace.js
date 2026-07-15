@@ -9,6 +9,7 @@ const {
   normalizeQu,
 } = require('../domain/workflows');
 const { RevisionConflictError } = require('../infrastructure/store');
+const { projectV1Backup } = require('./v1-import');
 
 const BLOCK_REASONS = new Set(['missing_items', 'container_not_parked', 'container_disappeared']);
 const SENSITIVE_KEY = /(?:authorization|bearer|token|cookie|headers?|secret|password|raw)/i;
@@ -98,6 +99,24 @@ class Workspace {
       },
     };
     return this.store.bumpRevision();
+  }
+
+  importV1Backup(input = {}) {
+    try {
+      const expectedRevision = requireExpectedRevision(input.expectedRevision);
+      const projection = projectV1Backup(input.backup);
+      this.store.importV1Projection(expectedRevision, projection, this.clock());
+    } catch (error) {
+      if (error instanceof RevisionConflictError) {
+        throw new CommandError('revision_conflict', 409, { revision: error.revision });
+      }
+      if (error.code === 'migration_target_not_empty') throw new CommandError(error.code, 409);
+      if (/^(?:v1_schema_2_required|v1_export_too_large|sensitive_input_rejected)$/.test(error.message)) {
+        throw new CommandError(error.message, 400);
+      }
+      throw error;
+    }
+    return this.snapshot();
   }
 
   execute(command = {}) {

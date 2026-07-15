@@ -1,10 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
 const { projectV1Backup } = require('../v2/application/v1-import');
+const { createV2App } = require('../v2/http/create-app');
 const { Workspace } = require('../v2/application/workspace');
 const { V2Store } = require('../v2/infrastructure/store');
 
@@ -85,4 +87,35 @@ test('v2 rejects incompatible, oversized, or credential-shaped v1 exports', () =
     ...sampleBackup(),
     blocked: Array.from({ length: 5001 }, (_, index) => ({ qu: `QU${index + 1}`, ptl: 'PTL1A', reason: 'missing_items' })),
   }), /v1_export_too_large/);
+});
+
+test('v2 exposes the validated migration through the authenticated API boundary', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qulista-v2-import-api-'));
+  const instance = createV2App({ dataDir, localMode: true });
+  const server = http.createServer(instance.app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const response = await fetch(`${baseUrl}/api/v2/import/v1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedRevision: 0, backup: sampleBackup() }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.revision, 1);
+    assert.equal(body.work.blocked[0].qu, 'QU0000000007');
+
+    const rejected = await fetch(`${baseUrl}/api/v2/import/v1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedRevision: 1, backup: { schemaVersion: 1 } }),
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal((await rejected.json()).error.code, 'v1_schema_2_required');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    instance.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });

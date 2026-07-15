@@ -168,6 +168,72 @@ class V2Store {
       .map(row => ({ ...row, payload: parseJson(row.payloadJson), payloadJson: undefined }));
   }
 
+  importV1Projection(expectedRevision, projection, now = new Date().toISOString()) {
+    return this.mutate(expectedRevision, 'migration.v1_imported', db => {
+      const occupied = Number(db.prepare(`
+        SELECT
+          (SELECT COUNT(*) FROM blocked_quadrants)
+          + (SELECT COUNT(*) FROM queue_orders)
+          + (SELECT COUNT(*) FROM assignments)
+          + (SELECT COUNT(*) FROM sorter_mappings)
+      `).pluck().get());
+      if (occupied > 0) {
+        const error = new Error('migration_target_not_empty');
+        error.code = 'migration_target_not_empty';
+        throw error;
+      }
+
+      const insertBlocked = db.prepare(`
+        INSERT INTO blocked_quadrants(
+          id, qu, ptl, physical_ptl, reason, missing_qty, ready_for_resort, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of projection.blocked) {
+        insertBlocked.run(
+          item.id, item.qu, item.ptl, item.physicalPtl, item.reason, item.missingQty,
+          item.readyForResort ? 1 : 0, item.createdAt, item.updatedAt,
+        );
+      }
+
+      const insertOrder = db.prepare(`
+        INSERT INTO queue_orders(id, qu, queue_position, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of projection.queue) {
+        insertOrder.run(item.id, item.qu, item.queuePosition, 'queued', item.createdAt, item.updatedAt);
+      }
+      const insertAssignment = db.prepare(`
+        INSERT INTO assignments(
+          id, queue_order_id, qu, actual_ptl, assigned_to_rfid, assigned_to_poz, status, assigned_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'assigned', ?)
+      `);
+      for (const item of projection.assignments) {
+        insertOrder.run(item.queueOrderId, item.qu, 0, 'assigned', item.assignedAt, item.assignedAt);
+        insertAssignment.run(
+          item.id, item.queueOrderId, item.qu, item.actualPtl,
+          item.assignedToRfid, item.assignedToPoz, item.assignedAt,
+        );
+      }
+
+      const insertSorter = db.prepare(`
+        INSERT INTO sorter_mappings(rfid, poz, name, confirmed_at) VALUES (?, ?, ?, ?)
+      `);
+      for (const item of projection.sorters) {
+        insertSorter.run(item.rfid, item.poz, item.name, item.confirmedAt);
+      }
+      const counts = {
+        blocked: projection.blocked.length,
+        queue: projection.queue.length,
+        assignments: projection.assignments.length,
+        sorters: projection.sorters.length,
+      };
+      return {
+        value: counts,
+        event: { ...counts, sourceSchemaVersion: projection.sourceSchemaVersion, sourceExportedAt: projection.sourceExportedAt },
+      };
+    }, now);
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;

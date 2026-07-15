@@ -19,6 +19,8 @@
       addQueue: 'До черги', remove: 'Видалити', ready: 'Готово до досортування', blockedStatus: 'Заблоковано', complete: 'Завершити', release: 'Повернути',
       saved: 'Збережено', issued: 'Роботу видано', conflict: 'Стан змінився — дані оновлено', accessDenied: 'Невірний ключ доступу',
       active: 'Активна', stationEmpty: 'Вільна', stationError: 'Помилка', queued: 'У черзі', completed: 'Завершено', released: 'Повернено',
+      migration: 'Міграція', importV1: 'Імпорт експорту QuLISTA v1', importV1Hint: 'Працює лише для порожньої бази v2. Історія перевірок і raw-дані не переносяться.',
+      exportFile: 'JSON export v1', import: 'Імпортувати', imported: 'Дані v1 імпортовано', fileTooLarge: 'Файл завеликий (максимум 12 MB)',
     },
     pl: {
       overview: 'Przegląd', blocked: 'Zablokowane', queue: 'Kolejka', history: 'Historia', settings: 'Ustawienia',
@@ -34,6 +36,8 @@
       ready: 'Gotowy do dosortowania', blockedStatus: 'Zablokowany', complete: 'Zakończ', release: 'Zwróć', saved: 'Zapisano', issued: 'Wydano pracę',
       conflict: 'Stan się zmienił — dane odświeżono', accessDenied: 'Nieprawidłowy klucz', active: 'Aktywna', stationEmpty: 'Wolna', stationError: 'Błąd',
       queued: 'W kolejce', completed: 'Zakończone', released: 'Zwrócone',
+      migration: 'Migracja', importV1: 'Import eksportu QuLISTA v1', importV1Hint: 'Działa tylko dla pustej bazy v2. Historia kontroli i raw dane nie są przenoszone.',
+      exportFile: 'JSON export v1', import: 'Importuj', imported: 'Dane v1 zaimportowane', fileTooLarge: 'Plik jest za duży (maksymalnie 12 MB)',
     },
     ru: {
       overview: 'Обзор', blocked: 'Заблокированные', queue: 'Очередь', history: 'История', settings: 'Настройки',
@@ -49,6 +53,8 @@
       ready: 'Готово к досортировке', blockedStatus: 'Заблокировано', complete: 'Завершить', release: 'Вернуть', saved: 'Сохранено', issued: 'Работа выдана',
       conflict: 'Состояние изменилось — данные обновлены', accessDenied: 'Неверный ключ доступа', active: 'Активна', stationEmpty: 'Свободна', stationError: 'Ошибка',
       queued: 'В очереди', completed: 'Завершено', released: 'Возвращено',
+      migration: 'Миграция', importV1: 'Импорт экспорта QuLISTA v1', importV1Hint: 'Работает только для пустой базы v2. История проверок и raw-данные не переносятся.',
+      exportFile: 'JSON export v1', import: 'Импортировать', imported: 'Данные v1 импортированы', fileTooLarge: 'Файл слишком большой (максимум 12 MB)',
     },
   };
 
@@ -303,6 +309,24 @@
     event.preventDefault();
     try { sessionStorage.setItem(ACCESS_KEY, $('#accessKey').value); $('#accessError').textContent = ''; await loadState(); }
     catch { $('#accessError').textContent = t('accessDenied'); }
+  });
+  $('#v1ImportForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const file = $('#v1ImportFile').files[0];
+    if (!file) return;
+    if (file.size > 12 * 1024 * 1024) return showToast(t('fileTooLarge'), true);
+    try {
+      const backup = JSON.parse(await file.text());
+      snapshot = await api('/api/v2/import/v1', {
+        method: 'POST',
+        body: JSON.stringify({ expectedRevision: snapshot.revision, backup }),
+      });
+      render();
+      event.target.reset();
+      showToast(t('imported'));
+    } catch (error) {
+      if (error.message !== 'access_required') showToast(error.message, true);
+    }
   });
 
   applyLanguage();
