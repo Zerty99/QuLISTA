@@ -30,6 +30,32 @@ test('v2 dispatcher queues and issues a fresh candidate from one workspace', asy
   await expect(page.locator('#assignmentList')).toContainText('POZ0101');
   expect(errors).toEqual([]);
 });
+
+test('v2 refresh keeps SISU Bearer in this tab and replaces the workspace atomically', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'SISU session behavior is viewport-independent');
+  const errors = collectRuntimeErrors(page);
+  const bearer = 'Bearer eyJhbGciOiJub25lIn0.eyJleHAiOjk5OTk5OTk5OTl9.signature';
+  await page.goto('/');
+  await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
+  await page.getByRole('tab', { name: /Налаштування|Ustawienia|Настройки/ }).click();
+  await page.locator('#sisuBearer').fill(bearer);
+  await page.locator('#sisuCenter').fill('ZARAPOL');
+  await page.locator('#sisuBrand').fill('ZARA');
+  await page.locator('#btnSisuRefresh').click();
+
+  await page.getByRole('tab', { name: /Огляд|Przegląd|Обзор/ }).click();
+  await expect(page.locator('#stationList')).toContainText('PTL088A');
+  await expect(page.locator('#candidateList')).toContainText('QU0000000088');
+  expect(await page.evaluate(() => sessionStorage.getItem('qulista_v2_sisu_bearer'))).toBe(bearer);
+  expect(await page.evaluate(() => localStorage.getItem('qulista_v2_sisu_bearer'))).toBe(null);
+  expect(page.url()).not.toContain('eyJ');
+  expect(await page.locator('body').textContent()).not.toContain('eyJ');
+
+  await page.getByRole('tab', { name: /Історія|Historia|История/ }).click();
+  expect(await page.locator('#historyList').textContent()).not.toContain('eyJ');
+  expect(errors).toEqual([]);
+});
+
 test('v2 blocked workflow and primary navigation are keyboard reachable', async ({ page }, testInfo) => {
   const errors = collectRuntimeErrors(page);
   await page.goto('/');
