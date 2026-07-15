@@ -150,6 +150,10 @@ test('v2 refresh API keeps Bearer request-scoped and promotes only a successful 
           sourceKey: 'runner:PK0007A:QU0000000007', pc: 'PK0007A', qu: 'QU7',
           parkingPhase: 'CONSOLIDATED', containersTotal: 2, parkedContainers: 2,
           containersInTransit: 0, containersInWay: 0, observedAt: NOW,
+        }, {
+          sourceKey: 'runner:PK0008A:QU0000000008', pc: 'PK0008A', qu: 'QU8',
+          parkingPhase: 'PICKING_IN_PROGRESS', containersTotal: 2, parkedContainers: 1,
+          containersInTransit: 1, containersInWay: 1, observedAt: NOW,
         }],
         dashboard: [{ ptl: 'PTL007A', qu: 'QU7', status: 'active', checkStatus: 'success', observedAt: NOW }],
       };
@@ -171,6 +175,8 @@ test('v2 refresh API keeps Bearer request-scoped and promotes only a successful 
     const body = await response.json();
     assert.equal(body.work.dashboard[0].ptl, 'PTL007A');
     assert.equal(body.work.parking[0].qu, 'QU0000000007');
+    assert.equal(body.work.parking.length, 2, 'complete Runner current includes non-ready PK rows');
+    assert.equal(body.work.parking[1].readyForQueue, false);
     assert.equal(JSON.stringify(body).includes(BEARER), false);
     assert.equal(received[0].authorization, BEARER);
   });
