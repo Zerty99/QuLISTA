@@ -1,0 +1,88 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { projectV1Backup } = require('../v2/application/v1-import');
+const { Workspace } = require('../v2/application/workspace');
+const { V2Store } = require('../v2/infrastructure/store');
+
+function sampleBackup() {
+  return {
+    schemaVersion: 2,
+    exportedAt: '2026-07-15T10:00:00.000Z',
+    blocked: [{
+      id: 'legacy-block-1', qu: 'qu7', ptl: 'ptl3a', physicalPtl: 'ptl4a',
+      reason: 'container_not_parked', missingQty: 0, createdAt: '2026-07-14T08:00:00.000Z',
+    }],
+    assignment: {
+      orders: [
+        { id: 'legacy-order-1', qu: 'QU8', status: 'queued', queuePosition: 2, createdAt: '2026-07-14T09:00:00.000Z' },
+        {
+          id: 'legacy-order-2', qu: 'QU9', status: 'assigned', actualPtl: 'PTL5A',
+          assignedToRefId: '12345678', assignedToPrz: 'POZ0101', assignedAt: '2026-07-14T10:00:00.000Z',
+        },
+        { id: 'legacy-complete', qu: 'QU10', status: 'completed', completedAt: '2026-07-14T11:00:00.000Z' },
+      ],
+    },
+    sorter_mappings: [{ rfid: '12345678', poz: 'POZ0101', name: 'Sorter', confirmedAt: '2026-07-14T07:00:00.000Z' }],
+    history_checks: [{ result: 'error', raw: { ignored: true } }],
+    quadrant_events: [{ event: 'ignored_by_operational_projection' }],
+  };
+}
+
+test('v2 projects only normalized operational state from a v1 schema-2 export', () => {
+  const projected = projectV1Backup(sampleBackup());
+  assert.deepEqual(projected.blocked.map(item => [item.qu, item.ptl, item.physicalPtl]), [
+    ['QU0000000007', 'PTL003A', 'PTL004A'],
+  ]);
+  assert.deepEqual(projected.queue.map(item => item.qu), ['QU0000000008']);
+  assert.deepEqual(projected.assignments.map(item => [item.qu, item.actualPtl, item.assignedToPoz]), [
+    ['QU0000000009', 'PTL005A', 'POZ0101'],
+  ]);
+  assert.deepEqual(projected.sorters.map(item => [item.rfid, item.poz]), [['12345678', 'POZ0101']]);
+  assert.equal(JSON.stringify(projected).includes('history_checks'), false);
+  assert.equal(JSON.stringify(projected).includes('quadrant_events'), false);
+  assert.equal(JSON.stringify(projected).includes('raw'), false);
+});
+
+test('v2 import is one empty-target transaction and survives a store reopen', () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qulista-v2-import-'));
+  const store = new V2Store({ dataDir });
+  const workspace = new Workspace({ store, clock: () => '2026-07-15T12:00:00.000Z' });
+  try {
+    const snapshot = workspace.importV1Backup({ expectedRevision: 0, backup: sampleBackup() });
+    assert.equal(snapshot.revision, 1);
+    assert.equal(snapshot.work.blocked.length, 1);
+    assert.equal(snapshot.work.queue.length, 1);
+    assert.equal(snapshot.work.assignments.length, 1);
+    assert.throws(
+      () => workspace.importV1Backup({ expectedRevision: 1, backup: sampleBackup() }),
+      /migration_target_not_empty/,
+    );
+  } finally {
+    store.close();
+  }
+
+  const reopened = new V2Store({ dataDir });
+  try {
+    const state = reopened.readState();
+    assert.equal(state.blocked[0].qu, 'QU0000000007');
+    assert.equal(state.queue[0].qu, 'QU0000000008');
+    assert.equal(state.assignments[0].actualPtl, 'PTL005A');
+    assert.equal(reopened.readSorter('12345678').poz, 'POZ0101');
+  } finally {
+    reopened.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('v2 rejects incompatible, oversized, or credential-shaped v1 exports', () => {
+  assert.throws(() => projectV1Backup({ schemaVersion: 1 }), /v1_schema_2_required/);
+  assert.throws(() => projectV1Backup({ ...sampleBackup(), authorization: 'Bearer forbidden.token.value' }), /sensitive_input_rejected/);
+  assert.throws(() => projectV1Backup({
+    ...sampleBackup(),
+    blocked: Array.from({ length: 5001 }, (_, index) => ({ qu: `QU${index + 1}`, ptl: 'PTL1A', reason: 'missing_items' })),
+  }), /v1_export_too_large/);
+});
