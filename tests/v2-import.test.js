@@ -89,6 +89,40 @@ test('v2 rejects incompatible, oversized, or credential-shaped v1 exports', () =
   }), /v1_export_too_large/);
 });
 
+test('v2 migration skips malformed legacy rows and synthesizes a missing active sorter mapping', () => {
+  const projected = projectV1Backup({
+    schemaVersion: 2,
+    exportedAt: 'invalid',
+    blocked: [
+      null,
+      { id: 'bad', qu: '', ptl: 'PTL1A', reason: 'unknown' },
+      { id: 'fallback-reason', qu: 'QU12', ptl: 'PTL12A', reason: 'legacy_reason', missingQty: 1 },
+    ],
+    assignment: {
+      orders: [
+        { qu: '', status: 'queued' },
+        { id: 'queue-no-position', qu: 'QU13', status: 'queued' },
+        {
+          id: 'active-no-mapping', qu: 'QU14', status: 'assigned', actualPtl: 'PTL14A',
+          assignedToRefId: '87654321', assignedToPrz: 'POZ0303', assignedAt: 'invalid',
+        },
+      ],
+    },
+    sorter_mappings: [
+      { rfid: 'bad', poz: 'POZ1' },
+      { rfid: '11112222', poz: 'POZ0404', name: '<invalid>' },
+    ],
+  });
+  assert.equal(projected.blocked.length, 1);
+  assert.equal(projected.blocked[0].reason, 'missing_items');
+  assert.equal(projected.queue[0].queuePosition, 1);
+  assert.deepEqual(projected.sorters.map(item => [item.rfid, item.poz]), [['87654321', 'POZ0303']]);
+  assert.match(projected.assignments[0].id, /^active-no-mapping$/);
+
+  const empty = projectV1Backup({ schemaVersion: 2 });
+  assert.deepEqual([empty.blocked, empty.queue, empty.assignments, empty.sorters], [[], [], [], []]);
+});
+
 test('v2 exposes the validated migration through the authenticated API boundary', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qulista-v2-import-api-'));
   const instance = createV2App({ dataDir, localMode: true });

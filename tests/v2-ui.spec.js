@@ -62,5 +62,13 @@ test('v2 dense workspace stays inside every supported viewport', async ({ page }
   expect(layout.documentWidth).toBeLessThanOrEqual(layout.viewportWidth + 1);
   expect(layout.headerRight).toBeLessThanOrEqual(layout.viewportWidth + 1);
   expect(layout.mainRight).toBeLessThanOrEqual(layout.viewportWidth + 1);
+  await page.getByRole('tab', { name: /Налаштування|Ustawienia|Настройки/ }).click();
+  const settingsLayout = await page.evaluate(() => ({
+    viewportWidth: window.innerWidth,
+    documentWidth: document.documentElement.scrollWidth,
+    importRight: document.querySelector('.import-panel').getBoundingClientRect().right,
+  }));
+  expect(settingsLayout.documentWidth).toBeLessThanOrEqual(settingsLayout.viewportWidth + 1);
+  expect(settingsLayout.importRight).toBeLessThanOrEqual(settingsLayout.viewportWidth + 1);
   expect(errors).toEqual([]);
 });
