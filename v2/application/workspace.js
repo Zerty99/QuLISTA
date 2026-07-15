@@ -208,6 +208,30 @@ class Workspace {
     return this.snapshot();
   }
 
+  async lookupMissingSkus(input = {}, sisuClient) {
+    const blockedId = String(input.blockedId || '').trim();
+    const ffmCenterCode = String(input.ffmCenterCode || '').trim().toUpperCase();
+    if (!/^[a-f0-9-]{16,64}$/i.test(blockedId)) throw new CommandError('invalid_blocked_id');
+    if (!/^[A-Z0-9_-]{1,32}$/.test(ffmCenterCode)) throw new CommandError('invalid_ffm_center');
+    const blocked = this.store.readState().blocked.find(item => item.id === blockedId);
+    if (!blocked) throw new CommandError('blocked_not_found', 404);
+    if (blocked.reason !== 'missing_items') throw new CommandError('missing_sku_block_required', 409);
+    if (!sisuClient || typeof sisuClient.missingSkus !== 'function') {
+      throw new CommandError('sisu_client_unavailable', 503);
+    }
+    const report = await sisuClient.missingSkus({
+      authorization: input.authorization,
+      blockedId,
+      ptl: blocked.ptl,
+      qu: blocked.qu,
+      ffmCenterCode,
+    });
+    if (!report || typeof report !== 'object' || Array.isArray(report) || hasSensitiveValue(report)) {
+      throw new CommandError('missing_sku_report_invalid', 502);
+    }
+    return report;
+  }
+
   importV1Backup(input = {}) {
     try {
       const expectedRevision = requireExpectedRevision(input.expectedRevision);

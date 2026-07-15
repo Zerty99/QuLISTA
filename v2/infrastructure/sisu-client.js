@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { deriveReadyCandidate, normalizePtl, normalizeQu } = require('../domain/workflows');
+const { collectMissingSkuReport, SISU_SORTING_BASE_PATH } = require('../domain/missing-skus');
 
 const SISU_HOST = 'sisuapi.inditex.com';
 const STATIONS_PATH = '/sorting-ptl-api/v1/sorting/stations/status';
@@ -166,18 +167,19 @@ function createSisuClient(options = {}) {
   const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS;
   if (typeof fetchImpl !== 'function') throw new Error('fetch_implementation_required');
 
-  async function requestJson(url, { authorization, ffmCenterCode, body }) {
+  async function requestJson(url, { authorization, ffmCenterCode, body, method = 'POST' }) {
+    const hasBody = body !== undefined;
     let response;
     try {
       response = await fetchImpl(url, {
-        method: 'POST',
+        method,
         headers: {
           Accept: 'application/json',
-          'Content-Type': 'application/json',
+          ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
           Authorization: authorization,
           ffmcentercode: ffmCenterCode,
         },
-        body: JSON.stringify(body),
+        body: hasBody ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
@@ -272,6 +274,44 @@ function createSisuClient(options = {}) {
         parking: runner.parking,
         runnerPageCount: runner.pageCount,
       };
+    },
+
+    async missingSkus(input = {}) {
+      const authorization = String(input.authorization || '').trim();
+      const ffmCenterCode = String(input.ffmCenterCode || '').trim().toUpperCase();
+      const ptl = normalizePtl(input.ptl);
+      const qu = normalizeQu(input.qu);
+      if (!/^Bearer\s+eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization)) {
+        throw new SisuUpstreamError('authorization_required', { status: 400, code: 'authorization_required' });
+      }
+      if (!/^[A-Z0-9_-]{1,32}$/.test(ffmCenterCode) || !ptl || !qu) {
+        throw new SisuUpstreamError('missing_sku_input_invalid', { status: 400, code: 'missing_sku_input_invalid' });
+      }
+      const allowedPostPaths = new Set([
+        `${SISU_SORTING_BASE_PATH}/walls/summary`,
+        `${SISU_SORTING_BASE_PATH}/walls/detail`,
+        `${SISU_SORTING_BASE_PATH}/cells/detail`,
+      ]);
+      return collectMissingSkuReport({
+        ptl,
+        qu,
+        ffmCenterCode,
+        fetchedAt: now(),
+        request: async request => {
+          const expectedGetPath = `${SISU_SORTING_BASE_PATH}/${ptl}`;
+          const allowed = (request.method === 'GET' && request.path === expectedGetPath)
+            || (request.method === 'POST' && allowedPostPaths.has(request.path));
+          if (!allowed) {
+            throw new SisuUpstreamError('unexpected_sisu_path', { code: 'unexpected_sisu_path' });
+          }
+          return requestJson(`https://${SISU_HOST}${request.path}`, {
+            method: request.method,
+            authorization,
+            ffmCenterCode,
+            body: request.body,
+          });
+        },
+      });
     },
   };
 }

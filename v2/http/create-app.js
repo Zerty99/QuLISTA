@@ -46,6 +46,7 @@ function createV2App(options = {}) {
   const workspace = options.workspace || new Workspace({ store, clock: options.clock });
   const sisuClient = options.sisuClient || createSisuClient(options.sisuClientOptions);
   let refreshInFlight = false;
+  const missingSkuLookups = new Set();
   const app = express();
   app.disable('x-powered-by');
 
@@ -112,6 +113,39 @@ function createV2App(options = {}) {
       return next(error);
     } finally {
       refreshInFlight = false;
+    }
+  });
+  app.post('/api/v2/missing-skus', async (req, res, next) => {
+    const authorization = String(req.headers['x-qulista-sisu-authorization'] || '').trim();
+    const blockedId = String(req.body?.blockedId || '').trim();
+    if (!/^Bearer\s+eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(authorization)) {
+      return res.status(400).json({ ok: false, error: { code: 'sisu_authorization_required' } });
+    }
+    if (missingSkuLookups.has(blockedId)) {
+      return res.status(409).json({ ok: false, error: { code: 'missing_sku_lookup_in_progress' } });
+    }
+    missingSkuLookups.add(blockedId);
+    try {
+      const report = await workspace.lookupMissingSkus({
+        authorization,
+        blockedId,
+        ffmCenterCode: req.body?.ffmCenterCode,
+      }, sisuClient);
+      return res.json({ ok: true, report });
+    } catch (error) {
+      if (error instanceof SisuUpstreamError || Number(error?.status) >= 400) {
+        const upstreamStatus = Number(error.status);
+        const status = upstreamStatus === 401 || upstreamStatus === 403 ? upstreamStatus
+          : upstreamStatus === 409 ? 409
+            : upstreamStatus === 400 ? 400 : 502;
+        return res.status(status).json({
+          ok: false,
+          error: { code: status === 401 || status === 403 ? 'sisu_authorization_failed' : String(error.code || 'missing_sku_lookup_failed') },
+        });
+      }
+      return next(error);
+    } finally {
+      missingSkuLookups.delete(blockedId);
     }
   });
   app.post('/api/v2/commands', (req, res, next) => {
