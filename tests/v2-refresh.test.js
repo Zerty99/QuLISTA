@@ -209,3 +209,54 @@ test('v2 refresh API preserves old evidence and enters auth backoff after upstre
     assert.ok(after.refresh.retryAt);
   });
 });
+
+test('v2 successful refresh transactionally readies and auto-closes blocked quadrants from fresh exact evidence', async () => {
+  const sisuClient = {
+    async refresh() {
+      return {
+        observedAt: NOW,
+        stable: true,
+        parking: [{
+          sourceKey: 'runner:PK0007A:QU0000000007', pc: 'PK0007A', qu: 'QU7',
+          parkingPhase: 'CONSOLIDATED', containersTotal: 2, parkedContainers: 2,
+          containersInTransit: 0, containersInWay: 0, observedAt: NOW,
+        }],
+        dashboard: [
+          { ptl: 'PTL007A', qu: 'QU7', status: 'active', checkStatus: 'success', observedAt: NOW },
+          { ptl: 'PTL008A', qu: null, status: 'empty', checkStatus: 'success', observedAt: NOW },
+        ],
+      };
+    },
+  };
+
+  await withRefreshServer(sisuClient, async ({ baseUrl, workspace }) => {
+    let state = workspace.execute({
+      type: 'blocked.add', expectedRevision: workspace.snapshot().revision,
+      payload: { qu: 'QU7', ptl: 'PTL7A', reason: 'container_not_parked' },
+    });
+    const readyId = state.work.blocked[0].id;
+    state = workspace.execute({
+      type: 'blocked.add', expectedRevision: state.revision,
+      payload: { qu: 'QU8', ptl: 'PTL8A', reason: 'missing_items', missingQty: 1 },
+    });
+    const closedId = state.work.blocked.find(item => item.qu === 'QU0000000008').id;
+    const beforeRevision = state.revision;
+
+    const response = await fetch(`${baseUrl}/api/v2/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-QuLISTA-SISU-Authorization': BEARER },
+      body: JSON.stringify({ ffmCenterCode: 'ZARAPOL', brandName: 'ZARA', ptlList: ['PTL007A', 'PTL008A'] }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.revision, beforeRevision + 1, 'runtime promotion and blocked reconciliation share one revision');
+    assert.equal(body.work.blocked.length, 1);
+    assert.equal(body.work.blocked[0].id, readyId);
+    assert.equal(body.work.blocked[0].readyForResort, true);
+
+    const history = await fetch(`${baseUrl}/api/v2/history?limit=1`).then(result => result.json());
+    assert.equal(history.records[0].type, 'refresh.reconciled');
+    assert.deepEqual(history.records[0].payload.readyIds, [readyId]);
+    assert.deepEqual(history.records[0].payload.closedIds, [closedId]);
+  });
+});
