@@ -21,7 +21,27 @@ function normalizeParkingLocation(value) {
 
 function stringArray(value) {
   if (!Array.isArray(value)) return [];
-  return value.map(item => normalizeUpper(item)).filter(Boolean);
+  return value.map(item => normalizeUpper(
+    item && typeof item === 'object'
+      ? (item.id || item.containerId || item.code || '')
+      : item
+  )).filter(Boolean);
+}
+
+function transitContainerArray(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map(item => {
+    if (item && typeof item === 'object') {
+      const id = normalizeUpper(item.id || item.containerId || item.code || '');
+      if (!id) return null;
+      return {
+        id,
+        pickedAtDateTime: item.pickedAtDateTime || item.pickedAt || null,
+      };
+    }
+    const id = normalizeUpper(item);
+    return id ? { id, pickedAtDateTime: null } : null;
+  }).filter(Boolean);
 }
 
 function isParkingRow(value) {
@@ -126,7 +146,8 @@ function normalizeParkingRow(row, importedAt) {
   if (!pc || !qu) return null;
 
   const parkedContainers = stringArray(row.parkedContainers);
-  const inTransitIds = stringArray(row.containersInTransit);
+  const inTransitEntries = transitContainerArray(row.containersInTransit);
+  const inTransitIds = inTransitEntries.map(item => item.id);
   const inWayIds = stringArray(row.containersInWay);
   const containersReady = parseNumberOrNull(row.countParkedContainers) ?? parkedContainers.length;
   const containersTotal = parseNumberOrNull(row.totalContainers);
@@ -134,7 +155,8 @@ function normalizeParkingRow(row, importedAt) {
   const readyForQueue = parkingPhase === 'CONSOLIDATED'
     && containersTotal != null
     && containersTotal > 0
-    && containersReady >= containersTotal
+    && containersReady === containersTotal
+    && parkedContainers.length === containersReady
     && inTransitIds.length === 0
     && inWayIds.length === 0;
 
@@ -155,6 +177,7 @@ function normalizeParkingRow(row, importedAt) {
     parkedContainers,
     containersInTransit: inTransitIds.length,
     containersInTransitIds: inTransitIds,
+    containersInTransitEntries: inTransitEntries,
     containersInWay: inWayIds.length,
     containersInWayIds: inWayIds,
     parkingPhase,
@@ -209,4 +232,5 @@ module.exports = {
   normalizeParkingLocation,
   normalizeParkingRow,
   parseFskImport,
+  transitContainerArray,
 };

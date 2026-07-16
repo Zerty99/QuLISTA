@@ -1,0 +1,4 @@
+interface:
+  display_name: "QuLISTA UI QA"
+  short_description: "Verify QuLISTA UI across supported viewports"
+  default_prompt: "Use $qulista-ui-qa to verify this UI change across QuLISTA viewports."

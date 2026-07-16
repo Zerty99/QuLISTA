@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "QuLISTA Work Capture",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "description": "Безопасно записывает прикладной трафик SISU, FSK и PL Waystation для разработки QuLISTA.",
-  "minimum_chrome_version": "109",
+  "minimum_chrome_version": "118",
   "permissions": [
     "debugger",
     "downloads",
@@ -15,6 +15,15 @@
     "service_worker": "service-worker.js",
     "type": "module"
   },
+  "content_scripts": [
+    {
+      "matches": ["https://sisu.inditex.com/*"],
+      "js": ["auth-bridge-utils.js", "auth-bridge-content.js"],
+      "run_at": "document_start",
+      "all_frames": false,
+      "world": "ISOLATED"
+    }
+  ],
   "action": {
     "default_title": "QuLISTA Work Capture",
     "default_popup": "popup.html"

@@ -13,6 +13,7 @@ import {
   sanitizeString,
   sanitizeUrl,
 } from './capture-utils.mjs';
+import { readFreshNetworkBearer } from './auth-network-token.mjs';
 
 const DEBUGGER_VERSION = '1.3';
 const STATE_KEY = 'captureState';
@@ -20,6 +21,9 @@ const RECORD_PREFIX = 'captureRecord:';
 const CAPTURE_TYPES_WITH_BODY = new Set(['Fetch', 'XHR']);
 
 const attachedTabs = new Set();
+const authTabs = new Set();
+const authTokensByTab = new Map();
+const authOwnersByTab = new Map();
 const pendingRequests = new Map();
 const webSockets = new Map();
 let storageQueue = Promise.resolve();
@@ -77,6 +81,127 @@ function debuggerTargets() {
   return new Promise(resolve => {
     chrome.debugger.getTargets(targets => resolve(targets || []));
   });
+}
+
+function isTrustedSisuDocumentUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return url.origin === 'https://sisu.inditex.com' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedAuthSender(sender) {
+  return Number.isInteger(sender?.tab?.id)
+    && sender.frameId === 0
+    && isTrustedSisuDocumentUrl(sender.url || sender.tab.url);
+}
+
+function notifyAuthTab(tabId, message) {
+  try {
+    chrome.tabs.sendMessage(tabId, message, () => void chrome.runtime.lastError);
+  } catch {}
+}
+
+function readFreshAuthToken(tabId) {
+  const candidate = authTokensByTab.get(tabId) || null;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (!candidate || Number(candidate.info?.exp) <= nowSeconds + 30) {
+    authTokensByTab.delete(tabId);
+    return null;
+  }
+  return {
+    ...candidate,
+    info: {
+      ...candidate.info,
+      expiresInSec: Math.floor(Number(candidate.info.exp) - nowSeconds),
+    },
+  };
+}
+
+async function enableAuthDebugger(tabId) {
+  if (authTabs.has(tabId)) {
+    return { attached: true, mode: attachedTabs.has(tabId) ? 'capture' : 'auth' };
+  }
+
+  const target = { tabId };
+  let attachedHere = false;
+  if (!attachedTabs.has(tabId)) {
+    const targets = await debuggerTargets();
+    const existing = targets.find(item => item.attached && item.tabId === tabId);
+    if (!existing) {
+      try {
+        await debuggerAttach(target);
+        attachedHere = true;
+      } catch (error) {
+        throw new Error(`debugger_attach_failed:${sanitizeString(error.message)}`);
+      }
+    }
+  }
+
+  try {
+    await debuggerCommand(target, 'Network.enable', {
+      maxTotalBufferSize: MAX_RESPONSE_BODY_BYTES * 2,
+      maxResourceBufferSize: MAX_RESPONSE_BODY_BYTES,
+      maxPostDataSize: MAX_RESPONSE_BODY_BYTES,
+    });
+    authTabs.add(tabId);
+    return {
+      attached: true,
+      mode: attachedTabs.has(tabId) ? 'capture' : attachedHere ? 'auth' : 'recovered',
+    };
+  } catch (error) {
+    if (attachedHere) await debuggerDetach(target);
+    throw new Error(`network_enable_failed:${sanitizeString(error.message)}`);
+  }
+}
+
+async function disableAuthDebugger(tabId) {
+  authTabs.delete(tabId);
+  authTokensByTab.delete(tabId);
+  authOwnersByTab.delete(tabId);
+  if (!attachedTabs.has(tabId)) await debuggerDetach({ tabId });
+  return { attached: false };
+}
+
+async function handleAuthMessage(message, sender) {
+  if (!isTrustedAuthSender(sender)) return { ok: false, error: 'untrusted_sender' };
+  const action = message?.action;
+  const bridgeId = String(message?.bridgeId || '');
+  if (!/^[A-Za-z0-9_-]{32,64}$/.test(bridgeId)) return { ok: false, error: 'invalid_bridge_id' };
+  const tabId = sender.tab.id;
+  if (action === 'auth:bridge-open') {
+    try {
+      const bridge = await enableAuthDebugger(tabId);
+      authOwnersByTab.set(tabId, bridgeId);
+      const candidate = readFreshAuthToken(tabId);
+      return { ok: true, bridge, available: Boolean(candidate), info: candidate?.info || null };
+    } catch (error) {
+      return { ok: false, error: sanitizeString(error.message) };
+    }
+  }
+  if (authOwnersByTab.get(tabId) !== bridgeId) return { ok: false, error: 'stale_bridge' };
+  if (action === 'auth:status') {
+    const candidate = readFreshAuthToken(tabId);
+    return {
+      ok: true,
+      bridge: { attached: authTabs.has(tabId), mode: attachedTabs.has(tabId) ? 'capture' : 'auth' },
+      available: Boolean(candidate),
+      info: candidate?.info || null,
+    };
+  }
+  if (action === 'auth:get-token') {
+    const candidate = readFreshAuthToken(tabId);
+    return candidate
+      ? { ok: true, token: candidate.token, info: candidate.info }
+      : { ok: false, error: 'token_unavailable' };
+  }
+  if (action === 'auth:bridge-close') {
+    await disableAuthDebugger(tabId);
+    return { ok: true, bridge: { attached: false } };
+  }
+  return { ok: false, error: 'unknown_auth_action' };
 }
 
 function enqueueStorage(task) {
@@ -173,8 +298,9 @@ async function attachTab(tab) {
   if (!state.active || attachedTabs.has(tab.id)) return false;
 
   const target = { tabId: tab.id };
+  const alreadyAttachedForAuth = authTabs.has(tab.id);
   try {
-    await debuggerAttach(target);
+    if (!alreadyAttachedForAuth) await debuggerAttach(target);
     await debuggerCommand(target, 'Network.enable', {
       maxTotalBufferSize: MAX_RESPONSE_BODY_BYTES * 2,
       maxResourceBufferSize: MAX_RESPONSE_BODY_BYTES,
@@ -201,7 +327,7 @@ async function attachTab(tab) {
     });
     return true;
   } catch (error) {
-    await debuggerDetach(target);
+    if (!alreadyAttachedForAuth) await debuggerDetach(target);
     await updateState(current => ({
       ...current,
       errorCount: current.errorCount + 1,
@@ -224,14 +350,14 @@ async function detachTab(tabId) {
   for (const key of Array.from(webSockets.keys())) {
     if (key.startsWith(`${tabId}:`)) webSockets.delete(key);
   }
-  await debuggerDetach({ tabId });
+  if (!authTabs.has(tabId)) await debuggerDetach({ tabId });
   await updateState(state => ({ ...state, attachedTabIds: Array.from(attachedTabs) }));
 }
 
 async function detachAllTabs() {
   const tabIds = Array.from(attachedTabs);
   attachedTabs.clear();
-  await Promise.all(tabIds.map(tabId => debuggerDetach({ tabId })));
+  await Promise.all(tabIds.filter(tabId => !authTabs.has(tabId)).map(tabId => debuggerDetach({ tabId })));
   await updateState(state => ({ ...state, attachedTabIds: [] }));
 }
 
@@ -264,7 +390,7 @@ async function stopCapture() {
     }));
     const tabIds = Array.from(attachedTabs);
     attachedTabs.clear();
-    await Promise.all(tabIds.map(tabId => debuggerDetach({ tabId })));
+    await Promise.all(tabIds.filter(tabId => !authTabs.has(tabId)).map(tabId => debuggerDetach({ tabId })));
     return stopped;
   });
 }
@@ -337,6 +463,29 @@ async function handleDebuggerEvent(source, method, params) {
   if (method === 'Network.requestWillBeSent') {
     const type = params.type || '';
     const url = params.request && params.request.url;
+    if (authTabs.has(tabId) && isTrustedSisuDocumentUrl(params.documentURL)) {
+      const candidate = readFreshNetworkBearer({
+        url,
+        headers: params.request?.headers || {},
+      });
+      if (candidate) {
+        const previous = authTokensByTab.get(tabId) || null;
+        const changed = previous?.token !== candidate.token;
+        const revision = changed ? Number(previous?.info?.revision || 0) + 1 : Number(previous?.info?.revision || 1);
+        const next = {
+          ...candidate,
+          info: { ...candidate.info, revision },
+        };
+        authTokensByTab.set(tabId, next);
+        if (changed) {
+          notifyAuthTab(tabId, {
+            action: 'auth:token-available',
+            info: next.info,
+          });
+        }
+      }
+    }
+    if (!attachedTabs.has(tabId)) return;
     if (!isCapturableResourceType(type) || !isAllowedNetworkUrl(url)) return;
     pendingRequests.set(requestKey(tabId, params.requestId), {
       url,
@@ -350,6 +499,8 @@ async function handleDebuggerEvent(source, method, params) {
     });
     return;
   }
+
+  if (!attachedTabs.has(tabId)) return;
 
   if (method === 'Network.responseReceived') {
     const key = requestKey(tabId, params.requestId);
@@ -498,6 +649,12 @@ async function handleDebuggerEvent(source, method, params) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const action = message && message.action;
+  if (typeof action === 'string' && action.startsWith('auth:')) {
+    handleAuthMessage(message, sender)
+      .then(sendResponse)
+      .catch(error => sendResponse({ ok: false, error: sanitizeString(error.message) }));
+    return true;
+  }
   const operation = action === 'capture:start'
     ? startCapture()
     : action === 'capture:stop'
@@ -516,11 +673,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (!changeInfo.url) return;
-  void enqueueControl(() => isCapturePageUrl(changeInfo.url) ? attachTab(tab) : detachTab(tabId));
+  void enqueueControl(async () => {
+    if (authTabs.has(tabId) && !isTrustedSisuDocumentUrl(changeInfo.url)) {
+      await disableAuthDebugger(tabId);
+    }
+    if (isCapturePageUrl(changeInfo.url)) {
+      await attachTab(tab);
+      return;
+    }
+    await detachTab(tabId);
+  });
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
   attachedTabs.delete(tabId);
+  authTabs.delete(tabId);
+  authTokensByTab.delete(tabId);
+  authOwnersByTab.delete(tabId);
   for (const key of Array.from(pendingRequests.keys())) {
     if (key.startsWith(`${tabId}:`)) pendingRequests.delete(key);
   }
@@ -543,7 +712,16 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 
 chrome.debugger.onDetach.addListener((source, reason) => {
   if (!Number.isInteger(source.tabId)) return;
+  const wasAuthTab = authTabs.delete(source.tabId);
+  authTokensByTab.delete(source.tabId);
+  authOwnersByTab.delete(source.tabId);
   attachedTabs.delete(source.tabId);
+  if (wasAuthTab) {
+    notifyAuthTab(source.tabId, {
+      action: 'auth:bridge-detached',
+      reason: sanitizeString(reason || 'unknown'),
+    });
+  }
   void updateState(state => ({
     ...state,
     attachedTabIds: Array.from(attachedTabs),

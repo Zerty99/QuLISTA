@@ -30,6 +30,8 @@
     'CREATED',
     'PICKING',
   ]);
+  const DEFAULT_SOURCE_MAX_AGE_MS = 15 * 60 * 1000;
+  const MAX_FUTURE_SKEW_MS = 2 * 60 * 1000;
 
   function normalizePtl(value) {
     const text = String(value || '').trim().toUpperCase();
@@ -101,14 +103,21 @@
     return Number.isFinite(timestamp) ? timestamp : 0;
   }
 
+  function isFreshSourceTime(value, nowMs, maxAgeMs = DEFAULT_SOURCE_MAX_AGE_MS) {
+    const timestamp = sourceTimestamp(value);
+    if (!timestamp || !Number.isFinite(nowMs)) return false;
+    const age = nowMs - timestamp;
+    return age >= -MAX_FUTURE_SKEW_MS && age <= maxAgeMs;
+  }
+
   function normalizeContainerStatus(value) {
     return String(value || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
   }
 
-  function makeFskCandidate(entry, assignmentState) {
+  function makeFskCandidate(entry, assignmentState, nowMs, maxAgeMs) {
     const orders = Array.isArray(assignmentState?.orders) ? assignmentState.orders : [];
     const candidates = orders
-      .filter(order => normalizeQu(order?.qu) === entry.qu && !order?.completedAt)
+      .filter(order => normalizeQu(order?.qu) === entry.qu && !order?.completedAt && order?.sourceActive !== false)
       .map(order => {
         const total = numberOrNull(order.containersTotal);
         const parked = numberOrNull(order.containersReady)
@@ -127,10 +136,11 @@
           && inTransit === 0
           && inWay === 0
         );
-        const updatedAt = order.sourceUpdatedAt || order.importedAt || order.updatedAt || null;
+        const observedAt = order.sourceObservedAt || order.observedAt || order.sourceUpdatedAt || order.updatedAt || null;
+        if (!isFreshSourceTime(observedAt, nowMs, maxAgeMs)) return null;
         return {
           ready,
-          timestamp: sourceTimestamp(updatedAt),
+          timestamp: sourceTimestamp(observedAt),
           tracking: {
             source: 'fsk',
             sourcePtl: normalizePtl(order.actualPtl || order.ptl || order.pc),
@@ -138,7 +148,7 @@
             total,
             inTransit,
             inWay,
-            sourceUpdatedAt: updatedAt,
+            sourceUpdatedAt: observedAt,
           },
         };
       })
@@ -153,10 +163,18 @@
     return direct || raw || [];
   }
 
-  function makeDashboardCandidate(entry, dashboardData) {
+  function makeDashboardCandidate(entry, dashboardData, nowMs, maxAgeMs) {
     const dashboard = dashboardData && typeof dashboardData === 'object' ? dashboardData : {};
     const matches = Object.entries(dashboard)
-      .filter(([, data]) => normalizeQu(data?.qu) === entry.qu)
+      .filter(([, data]) => {
+        const status = String(data?.status || '').trim().toLowerCase();
+        const observedAt = data?.fetchedAt || data?.lastActivity || data?.updatedAt;
+        return normalizeQu(data?.qu) === entry.qu
+          && !data?.stale
+          && !data?.error
+          && status !== 'error'
+          && isFreshSourceTime(observedAt, nowMs, maxAgeMs);
+      })
       .sort(([leftPtl, leftData], [rightPtl, rightData]) => {
         const leftPhysical = entry.physicalPtlDifferent
           && normalizePtl(leftData?.ptl || leftPtl) === entry.physicalPtl ? 1 : 0;
@@ -210,20 +228,24 @@
     };
   }
 
-  function evaluateContainerReadiness(entry, dashboardData, assignmentState) {
+  function evaluateContainerReadiness(entry, dashboardData, assignmentState, nowMs = Date.now(), maxAgeMs = DEFAULT_SOURCE_MAX_AGE_MS) {
     if (entry.reason !== 'container_not_parked' || !entry.qu) return null;
-    const dashboard = makeDashboardCandidate(entry, dashboardData);
-    const fsk = makeFskCandidate(entry, assignmentState);
+    const dashboard = makeDashboardCandidate(entry, dashboardData, nowMs, maxAgeMs);
+    const fsk = makeFskCandidate(entry, assignmentState, nowMs, maxAgeMs);
     if (dashboard && fsk) return dashboard.timestamp >= fsk.timestamp ? dashboard : fsk;
     return dashboard || fsk || null;
   }
 
-  function reconcileBlockedEntries(entries, dashboardData, assignmentState, nowValue) {
+  function reconcileBlockedEntries(entries, dashboardData, assignmentState, nowValue, options = {}) {
     const now = nowValue || new Date().toISOString();
+    const nowMs = sourceTimestamp(now) || Date.now();
+    const maxAgeMs = Number(options.maxSourceAgeMs) > 0
+      ? Number(options.maxSourceAgeMs)
+      : DEFAULT_SOURCE_MAX_AGE_MS;
     const transitions = [];
     const normalized = (Array.isArray(entries) ? entries : []).map(rawEntry => {
       const entry = normalizeBlockedEntry(rawEntry);
-      const evaluation = evaluateContainerReadiness(entry, dashboardData, assignmentState);
+      const evaluation = evaluateContainerReadiness(entry, dashboardData, assignmentState, nowMs, maxAgeMs);
       if (!evaluation) return entry;
 
       const tracking = normalizeContainerTracking(evaluation.tracking);
@@ -263,7 +285,7 @@
     };
   }
 
-  function closeDisappearedBlockedEntries(entries, dashboardData, checkedPtls, nowValue) {
+  function closeDisappearedBlockedEntries(entries, dashboardData, checkedPtls, nowValue, options = {}) {
     const sourceEntries = Array.isArray(entries) ? entries : [];
     const dashboard = dashboardData && typeof dashboardData === 'object' ? dashboardData : {};
     const checkedValues = checkedPtls instanceof Set
@@ -271,11 +293,18 @@
       : (Array.isArray(checkedPtls) ? checkedPtls : []);
     const checked = new Set(checkedValues.map(normalizePtl).filter(Boolean));
     const checkedData = new Map();
+    const now = nowValue || new Date().toISOString();
+    const nowMs = sourceTimestamp(now) || Date.now();
+    const maxAgeMs = Number(options.maxSourceAgeMs) > 0
+      ? Number(options.maxSourceAgeMs)
+      : DEFAULT_SOURCE_MAX_AGE_MS;
 
     for (const [rawPtl, data] of Object.entries(dashboard)) {
       const ptl = normalizePtl(data?.ptl || rawPtl);
       const status = String(data?.status || '').trim().toLowerCase();
-      if (!checked.has(ptl) || !data || typeof data !== 'object' || data.stale || status === 'error') continue;
+      const observedAt = data?.fetchedAt || data?.lastActivity || data?.updatedAt;
+      if (!checked.has(ptl) || !data || typeof data !== 'object' || data.stale || data.error || status === 'error'
+        || !isFreshSourceTime(observedAt, nowMs, maxAgeMs)) continue;
       const previous = checkedData.get(ptl);
       const previousTime = sourceTimestamp(previous?.fetchedAt || previous?.lastActivity || previous?.updatedAt);
       const currentTime = sourceTimestamp(data.fetchedAt || data.lastActivity || data.updatedAt);
@@ -288,7 +317,6 @@
       if (qu) visibleQus.add(qu);
     }
 
-    const now = nowValue || new Date().toISOString();
     const remaining = [];
     const closed = [];
     for (const rawEntry of sourceEntries) {
@@ -329,6 +357,7 @@
 
   return {
     BLOCK_REASONS,
+    DEFAULT_SOURCE_MAX_AGE_MS,
     closeDisappearedBlockedEntries,
     evaluateContainerReadiness,
     normalizeBlockedEntry,

@@ -1,0 +1,15 @@
+{
+  "name": "qulista-v2-portable",
+  "version": "2.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "v2/server.js",
+  "scripts": {
+    "start": "node v2/server.js --local",
+    "start:network": "node v2/server.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "12.11.1",
+    "express": "4.22.2"
+  }
+}

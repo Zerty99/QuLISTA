@@ -26,7 +26,12 @@ if not exist "server.js" echo MISSING server.js >> "%LOG%"
 if not exist "app.js" echo MISSING app.js >> "%LOG%"
 if not exist "index.html" echo MISSING index.html >> "%LOG%"
 if not exist "package.json" echo MISSING package.json >> "%LOG%"
+if not exist "history-store.js" echo MISSING history-store.js >> "%LOG%"
+if not exist "quadrant-lifecycle.js" echo MISSING quadrant-lifecycle.js >> "%LOG%"
+if not exist "parking-data.js" echo MISSING parking-data.js >> "%LOG%"
+if not exist "blocked-status.js" echo MISSING blocked-status.js >> "%LOG%"
 if not exist "node_modules\express" echo MISSING node_modules\express >> "%LOG%"
+if not exist "node_modules\better-sqlite3" echo MISSING node_modules\better-sqlite3 >> "%LOG%"
 
 echo [2/7] Checking Node...
 echo [2/7] Checking Node... >> "%LOG%"
@@ -45,15 +50,19 @@ if not exist "%NODE_EXE%" (
 
 echo [3/7] Syntax check...
 echo [3/7] Syntax check... >> "%LOG%"
-"%NODE_EXE%" --check server.js >> "%LOG%" 2>&1
-if errorlevel 1 (
-  echo ERROR: server.js syntax check failed. See log.
-  pause
-  exit /b 1
+for %%f in (server.js app.js assignment-fsk.js parking-data.js blocked-status.js history-store.js quadrant-lifecycle.js tools\sisu-capture-extension\service-worker.js tools\sisu-capture-extension\popup.js tools\sisu-capture-extension\auth-bridge-utils.js tools\sisu-capture-extension\auth-bridge-content.js) do (
+  if exist "%%f" (
+    "%NODE_EXE%" --check "%%f" >> "%LOG%" 2>&1
+    if errorlevel 1 (
+      echo ERROR: %%f syntax check failed. See log.
+      pause
+      exit /b 1
+    )
+  )
 )
-"%NODE_EXE%" --check app.js >> "%LOG%" 2>&1
+"%NODE_EXE%" -e "const fs=require('fs');const Database=require('better-sqlite3');const p='data/diagnostic-sqlite.tmp';const db=new Database(p);db.exec('CREATE TABLE smoke(id INTEGER)');db.close();fs.rmSync(p,{force:true});fs.rmSync(p+'-wal',{force:true});fs.rmSync(p+'-shm',{force:true});" >> "%LOG%" 2>&1
 if errorlevel 1 (
-  echo ERROR: app.js syntax check failed. See log.
+  echo ERROR: SQLite startup or data directory write check failed. See log.
   pause
   exit /b 1
 )

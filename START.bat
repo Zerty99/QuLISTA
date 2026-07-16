@@ -61,16 +61,19 @@ if not errorlevel 1 (
 )
 
 if not defined QULISTA_ACCESS_KEY (
-  echo Network mode requires a shared access key with at least 16 characters.
-  echo Users will enter this key once per browser tab.
-  set /p "QULISTA_ACCESS_KEY=Access key: "
+  echo Loading the protected network access key...
+  for /f "usebackq delims=" %%k in (`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tools\network-access-key.ps1" -Path "%~dp0data\.network-access-key.dpapi"`) do set "QULISTA_ACCESS_KEY=%%k"
 )
 if not defined QULISTA_ACCESS_KEY (
-  echo ERROR: Access key is required.
+  echo ERROR: The protected network access key could not be loaded.
   pause
   exit /b 3
 )
 echo Network access key configured: yes >> "%STARTUP_LOG%"
+echo.
+echo The browser on this computer will sign in automatically.
+echo To copy the key for another computer, run COPY-ACCESS-KEY.bat.
+echo.
 
 "%NODE_EXE%" server.js >> "%STARTUP_LOG%" 2>&1
 set "EXIT_CODE=%ERRORLEVEL%"

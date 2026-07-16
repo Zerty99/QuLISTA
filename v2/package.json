@@ -1,0 +1,18 @@
+{
+  "name": "qulista-v2",
+  "version": "2.0.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js --local",
+    "start:network": "node server.js",
+    "check": "node --check server.js && node --check domain/workflows.js && node --check domain/missing-skus.js && node --check infrastructure/store.js && node --check infrastructure/sisu-client.js && node --check application/v1-import.js && node --check application/workspace.js && node --check http/create-app.js && node --check public/app.js",
+    "test": "node --test ../tests/v2-*.test.js",
+    "verify": "npm run check && npm test"
+  },
+  "dependencies": {
+    "better-sqlite3": "12.11.1",
+    "express": "4.22.2"
+  }
+}

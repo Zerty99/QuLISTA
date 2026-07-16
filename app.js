@@ -17,7 +17,6 @@
     DASHBOARD_DATA: 'qulista_dashboard_data',
     RUNNER_TASKS: 'qulista_runner_tasks',
     ASSIGNMENT: 'qulista_assignment',
-    RUNNER_NAME: 'qulista_runner_name',
     HISTORY_NOTE_AUTHOR: 'qulista_history_note_author',
     GRID_COLUMNS: 'qulista_grid_columns',
     AUTO_REFRESH: 'qulista_auto_refresh',
@@ -30,15 +29,33 @@
 
   const DEFAULT_LINK_TEMPLATE = 'https://sisu.inditex.com/pda-sorting/station-details/ptl/{PTL}';
   const DEFAULT_API_TEMPLATE = 'https://sisuapi.inditex.com/sorting-ptl-api/v1/sorting/detail/{PTL}';
-  const DEFAULT_PTL_STATUS_API = 'https://sisuapi.inditex.com/sorting-ptl-api/v1/sorting/status';
+  const LEGACY_PTL_STATUS_API = 'https://sisuapi.inditex.com/sorting-ptl-api/v1/sorting/status';
+  const DEFAULT_PTL_STATUS_API = 'https://sisuapi.inditex.com/sorting-ptl-api/v1/sorting/stations/status';
   const DEFAULT_REFRESH_INTERVAL = 5; // minutes
   const DASHBOARD_MIN_TOKEN_TTL_SEC = 10 * 60;
-  const API_TEST_MIN_TOKEN_TTL_SEC = 10;
+  const PARKING_MIN_TOKEN_TTL_SEC = DASHBOARD_MIN_TOKEN_TTL_SEC;
+  const PARKING_FRESHNESS_MS = 15 * 60 * 1000;
+  const PARKING_AUTO_REFRESH_MS = 60 * 1000;
+  const API_TEST_MIN_TOKEN_TTL_SEC = DASHBOARD_MIN_TOKEN_TTL_SEC;
   const DASHBOARD_REFRESH_CONCURRENCY = 6;
   const RUNNER_TRANSITION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
   const SERVER_ACCESS_KEY_STORAGE = 'qulista_server_access_key';
+  const SISU_AUTH_ORIGIN = 'https://sisu.inditex.com';
+  const SISU_AUTH_URL = `${SISU_AUTH_ORIGIN}/pda-sorting/station-details/ptl/PTL001A`;
+  const AUTH_BRIDGE_VERSION = 1;
+  const AUTH_BRIDGE_CHALLENGE_TTL_MS = 12 * 1000;
+  const AUTH_BRIDGE_READY_TIMEOUT_MS = 12 * 1000;
   const nativeFetch = window.fetch.bind(window);
   const BLOCKED_STATUS = window.QuListaBlockedStatus || null;
+
+  let authBridgeWindow = null;
+  let authBridgeSessionNonce = '';
+  let authBridgeDocumentNonce = '';
+  let authBridgeChallenge = null;
+  let authBridgeReadyTimer = null;
+  let authBridgeWindowMonitor = null;
+  const missingSkuPanels = new Map();
+  let barcodeReturnFocus = null;
 
   function getServerAccessKey() {
     try {
@@ -135,14 +152,14 @@
       settingsPtlTo: 'До (номер)',
       btnGenerateList: 'Згенерувати список',
       settingsAuthTitle: '🔑 Авторизація API',
-      settingsAuthDesc: 'Вхід у SISU відкриває прямі посилання, але дашборд оновлюється через API і потребує Bearer Token. Токен діє приблизно 30 хвилин.',
-      settingsAuthTokenLabel: 'Bearer Token (JWT)',
+      settingsAuthDesc: 'Натисніть «Підключити SISU» і завершіть офіційний вхід зі скануванням штрихкоду. Новий Bearer автоматично потрапить лише в поточну вкладку QuLISTA.',
+      settingsAuthTokenLabel: 'Ручний Bearer (резервний спосіб)',
       settingsFFMCenterLabel: 'FFM Center Code',
       settingsApiTemplateLabel: 'API URL template',
       btnSaveAPI: 'Зберегти API',
       btnTestAPI: 'Тест API',
-      btnAuthCode: 'Код авторизації',
-      btnAuthBookmarklet: 'QuLISTA Auth',
+      btnAuthCode: 'Підключити SISU',
+      btnAuthDisconnect: 'Відключити',
       settingsDataTitle: '💾 Управління даними',
       settingsDataDesc: 'Експорт і імпорт всіх даних додатку.',
       btnExport: '📤 Експорт',
@@ -163,7 +180,7 @@
       historySubtabAssignment: 'Видача',
       historySectionBlocked: '📦 Заблоковані квадранти — журнал',
       historySectionPtl: '📊 Активність PTL — журнал парсингу',
-      historySectionChecks: '🔎 Перевірки PTL — повний журнал',
+      historySectionChecks: '🔎 Перевірки PTL — зміни та помилки',
       historySectionSessions: '🚚 Сесії сортування і вивозу',
       historySectionNotes: '📝 Нотатки зміни — для всіх користувачів',
       historySectionAssignment: '🎛 Видача — журнал рішень',
@@ -183,7 +200,7 @@
       historyTableDuration: 'Час',
       historyTableDetails: 'Деталі',
       historyTableAssignmentOrder: 'Замовлення',
-      historyNoteAuthorPlaceholder: 'Ваш логін / PRZ',
+      historyNoteAuthorPlaceholder: 'Ваш логін / POZ',
       historyNoteTargetPlaceholder: 'PTL / QU / тема',
       historyNoteTextPlaceholder: 'Напишіть нотатку для інших користувачів...',
       historyNotePriorityNormal: 'Звичайна',
@@ -193,6 +210,33 @@
       historyNoteTextRequired: 'Напишіть текст нотатки',
       historyNoNotes: 'Нотаток ще немає',
       historyNoAssignment: 'Історії видачі ще немає',
+      historyRefresh: '↻ Оновити',
+      historyPrevious: '← Назад',
+      historyNext: 'Далі →',
+      historyPage: 'Сторінка',
+      historyPagination: 'Сторінки історії',
+      historyLoading: 'Завантаження...',
+      quadrantCardTitle: 'Картка квадранта',
+      quadrantCardDescription: 'PK, PTL, контейнери, блокування та сортери в одній хронології.',
+      quadrantCardOpen: 'Відкрити картку',
+      quadrantCardLoading: 'Завантаження картки...',
+      quadrantCardNoResults: 'Квадрант не знайдено в записаній історії.',
+      quadrantCardResults: 'Знайдено: {count}',
+      quadrantCardLive: 'Живий стан поточного запуску',
+      quadrantCardHistorical: 'Поточний стан невідомий · показано останній запис',
+      quadrantCardLastStage: 'Останній етап',
+      quadrantCardContainers: 'Контейнери',
+      quadrantCardSorters: 'Сортери RFID ↔ POZ',
+      quadrantCardBlocked: 'Активне блокування',
+      quadrantCardTimeline: 'Хронологія руху',
+      quadrantCardNoTimeline: 'Значущих змін ще не записано.',
+      quadrantLookupLabel: 'Номер квадранта',
+      quadrantCardTransit: 'у транзиті',
+      quadrantCardWay: 'у дорозі',
+      quadrantCardMissing: 'не вистачає',
+      quadrantCardSourceTime: 'час джерела',
+      quadrantCardUsers: 'Логіни SISU',
+      quadrantCardRuntimeChanged: 'Сервер перезапущено. Відкрийте картку ще раз після свіжого оновлення.',
       btnLoadMore: 'Завантажити більше...',
       emptyHistory: 'Історія порожня',
       emptyHistoryHint: 'Записи зʼявляться після перевірок PTL і дій користувачів',
@@ -217,6 +261,24 @@
       blockedTrackingNoData: 'Немає свіжих даних про контейнери',
       blockedContainersProgress: 'Контейнери',
       blockedTransitProgress: 'У дорозі / в шляху',
+      blockedMissingSkuShow: 'Показати відсутні SKU',
+      blockedMissingSkuHide: 'Сховати відсутні SKU',
+      blockedMissingSkuLoading: 'Завантажую стіни, замовлення та SKU з SISU…',
+      blockedMissingSkuRetry: 'Повторити',
+      blockedMissingSkuEmpty: 'SISU не повернув відсутніх SKU для цього квадранта.',
+      blockedMissingSkuServerOnly: 'Список SKU доступний тільки у серверному режимі QuLISTA.',
+      blockedMissingSkuFailed: 'Не вдалося отримати список відсутніх SKU.',
+      blockedMissingSkuWalls: 'Стін з інцидентами',
+      blockedMissingSkuOrders: 'Замовлень',
+      blockedMissingSkuUnique: 'Унікальних SKU',
+      blockedMissingSkuUnits: 'Відсутніх речей',
+      blockedMissingSkuWall: 'Стіна',
+      blockedMissingSkuCell: 'Комірка',
+      blockedMissingSkuOrder: 'Замовлення',
+      blockedMissingSkuExpected: 'Мало бути',
+      blockedMissingSkuScanned: 'Пересортовано',
+      blockedMissingSkuMissing: 'Не вистачає',
+      blockedMissingSkuWallBarcode: 'Штрихкод стіни',
       toastFillMissingQty: 'Вкажіть, скільки речей не вистачає',
       toastFillPhysicalPtl: 'Вкажіть фізичне PTL',
       toastBlockedReady: 'Квадрант готовий до досортування',
@@ -231,20 +293,28 @@
       modalLinkInput: 'URL-шаблон (підставте {PTL})',
       modalLinkPreview: 'Приклад: для PTL023A →',
       authTokenSaved: 'Bearer Token збережено.',
-      authTokenSavedBridge: 'Bearer Token отримано з SISU і збережено. Можна натиснути "Тест API".',
+      authTokenSavedBridge: 'SISU підключено. Новий Bearer збережено лише для цієї вкладки.',
       authTokenInvalid: 'Це не схоже на Bearer Token. Потрібен рядок формату: Bearer eyJ...',
       authTokenReceivedAuto: 'Bearer Token отримано автоматично ✓',
-      authBookmarkCopiedStatus: 'Закладку QuLISTA Auth скопійовано. Перетягніть її на панель закладок Edge/Chrome або створіть закладку з цим URL.',
-      authBookmarkCopiedToast: 'Закладку авторизації скопійовано',
-      authHelperStatus: 'SISU відкрито в Edge/Chrome. Швидко: на сторінці SISU натисніть закладку QuLISTA Auth. Без закладки: F12 -> Console -> вставити скопійований код -> Enter.',
-      authHelperCopiedToast: 'Код для SISU скопійовано',
-      authHelperAlertSent: 'QuLISTA: Bearer Token відправлено в додаток. Поки ця вкладка SISU відкрита, helper буде підтримувати активність і перевіряти оновлення токена.',
-      authHelperAlertNotFound: 'QuLISTA: token не знайдено. Відкрийте PTL у SISU після логіну і натисніть helper ще раз.',
+      authBridgeOpeningStatus: 'Відкриваю SISU…',
+      authBridgeWaitingStatus: 'SISU відкрито. Завершіть вхід зі скануванням штрихкоду; QuLISTA отримає Bearer автоматично.',
+      authBridgeLoginRequiredStatus: 'Завершіть офіційний вхід у відкритому вікні SISU.',
+      authBridgeTokenTooOldStatus: 'SISU передав Bearer, якому залишилося менше 10 хвилин. Дочекайтеся оновлення або повторіть вхід.',
+      authBridgeTokenRejectedStatus: 'Bearer відхилено SISU. Чекаю оновлений токен із відкритого вікна SISU.',
+      authBridgeConnectedUntilStatus: 'SISU підключено до {time}. Не закривайте вікно SISU — оновлений Bearer буде прийнято автоматично.',
+      authBridgeWindowClosedStatus: 'Вікно SISU закрито. Поточний Bearer діє до {time}, але автооновлення зупинено — підключіть SISU знову.',
+      authBridgeReconnectStatus: 'Bearer діє до {time}, але після перезавантаження автооновлення відключено. Натисніть «Підключити SISU» знову.',
+      authBridgeExtensionMissingStatus: 'Міст авторизації не відповів. Оновіть розширення QuLISTA Work Capture і перезавантажте SISU.',
+      authBridgeNetworkUnavailableStatus: 'Розширення не може прочитати запити SISU. Закрийте DevTools у вікні SISU, оновіть розширення до 0.4.0 та підключіть SISU знову.',
+      authBridgePopupBlockedStatus: 'Браузер заблокував вікно SISU. Дозвольте спливаючі вікна та повторіть.',
+      authBridgeLocalOnlyStatus: 'Автоматичне підключення доступне на цьому ПК через http://localhost:3000. Тут можна використати ручний Bearer.',
+      authBridgeDisconnectedStatus: 'SISU відключено від цієї вкладки QuLISTA.',
+      authBridgeDisconnectedToast: 'SISU відключено',
       apiSettingsSaved: 'API налаштування збережено ✓',
-      apiNoBearerStatus: 'Немає Bearer Token. Отримайте token через QuLISTA Auth або вставте Bearer eyJ...',
+      apiNoBearerStatus: 'Немає Bearer Token. Підключіть SISU або вставте Bearer вручну.',
       apiNoBearerToast: 'Немає Bearer Token',
-      authTokenExpiredStatus: 'Bearer Token закінчився. Отримайте новий через QuLISTA Auth.',
-      authTokenExpiringStatus: 'Bearer Token скоро закінчиться. Відкрийте SISU і натисніть QuLISTA Auth, щоб оновити token.',
+      authTokenExpiredStatus: 'Bearer Token закінчився. Підключіть SISU та за потреби повторіть вхід зі штрихкодом.',
+      authTokenExpiringStatus: 'Bearer Token скоро закінчиться. Залиште SISU відкритим для автоматичного оновлення або підключіть його знову.',
       authTokenExpiredToast: 'Bearer Token закінчився',
       authTokenExpiringToast: 'Bearer Token скоро закінчиться',
       apiTesting: 'Тестую',
@@ -270,7 +340,6 @@
       runnerFilterIssue: 'Проблеми',
       runnerFilterAll: 'Усі',
       runnerSearchPlaceholder: 'Пошук PTL / QU / POZ...',
-      runnerNamePlaceholder: 'Логін волранера',
       runnerRefresh: 'Оновити',
       runnerReady: 'Готово до вивозу',
       runnerDone: 'Запарковано',
@@ -290,17 +359,17 @@
       runnerOpenCount: 'до вивозу',
       runnerIssueCount: 'проблем',
       runnerCompletedToday: 'сьогодні виконано',
-      runnerNameRequired: 'Введіть логін волранера',
       runnerIssuePrompt: 'Причина: немає валів, вже забрали, не знайдено...',
       runnerTaskCreatedToast: 'PTL додано до вивозу',
       runnerTaskDoneToast: 'Завдання закрито',
       runnerTaskIssueToast: 'Завдання позначено як проблему',
       runnerTaskReopenToast: 'Завдання повернуто',
       assignmentTitle: 'Видача квадрантів',
-      assignmentSubtitle: '{orders} замовлень · {sorters} сортерів',
+      assignmentSubtitle: '{orders} оперативних квадрантів',
       assignmentImport: 'Імпорт FSK',
       assignmentImportTitle: 'Дані FSK / парковки',
-      assignmentImportText: 'Імпортуйте JSON або TXT із Network/QuLISTA Capture. Токени перед відправкою видаляються.',
+      assignmentImportText: 'Історичні Capture не завантажуються в робочий стан. Кандидати зʼявляються лише після свіжого live-оновлення PK.',
+      assignmentCaptureImportDisabled: 'Capture не імпортовано: виконайте свіже live-оновлення PK.',
       assignmentImportEmpty: 'Файл ще не імпортовано',
       assignmentImportReading: 'Читаю та обробляю файл...',
       assignmentImportDone: 'Імпортовано: {count} · готові: {ready} · пікуються: {picking}',
@@ -309,22 +378,25 @@
       assignmentDemo: 'Демо-дані',
       assignmentRefresh: 'Оновити',
       assignmentReset: 'Скинути',
-      assignmentRefLabel: 'REF ID сортера',
-      assignmentRefPlaceholder: 'Піднесіть мітку або введіть REF...',
+      assignmentRefLabel: '4 цифри POZ',
+      assignmentRefPlaceholder: '4946',
       assignmentIssue: 'Видати',
       assignmentRegisterTitle: 'Новий сортер',
-      assignmentPrzPlaceholder: 'PRZ / POZ',
+      assignmentPrzPlaceholder: 'POZ, наприклад POZ4946',
+      assignmentPozLabel: 'Логін POZ',
+      assignmentNameLabel: 'Імʼя сортера (необовʼязково)',
       assignmentNamePlaceholder: 'Імʼя (необовʼязково)',
       assignmentSaveSorter: 'Записати',
-      assignmentWaitingEyebrow: 'Очікує REF ID',
-      assignmentWaitingTitle: 'Прикладіть мітку сортера',
-      assignmentWaitingText: 'Система перевірить базу сортерів і видасть найбільш підходяще замовлення.',
+      assignmentWaitingEyebrow: 'Очікує POZ',
+      assignmentWaitingTitle: 'Введіть 4 цифри',
+      assignmentWaitingText: 'Система видасть перший квадрант із ручної черги.',
       assignmentAddOrderTitle: 'Додати тестове замовлення',
       assignmentAddOrder: 'Додати',
       assignmentSourceLocation: 'PK',
       assignmentHomePtl: 'Базовий PTL',
       assignmentRecommendedPtl: 'Рекоменд. PTL',
       assignmentActualPtl: 'Факт PTL',
+      assignmentAssignedPtl: 'Призначено PTL',
       assignmentOnPtl: 'На PTL',
       assignmentPkPlaceholder: 'PK014',
       assignmentRecommendedPtlPlaceholder: 'авто з PK',
@@ -336,13 +408,15 @@
       assignmentDemoNoteParked: 'Контейнери вже на PK',
       assignmentDemoNoteTransit: 'Частина контейнерів ще їде',
       assignmentDemoNotePicking: 'Квадрант ще пікується',
-      assignmentPickingTitle: 'Пікуються',
+      assignmentParkedTitle: 'Усі контейнери запарковані',
+      assignmentPickedTitle: 'Усе спіковано, контейнери їдуть',
+      assignmentPickingTitle: 'Ще пікуються',
       assignmentReadyTitle: 'Готові',
       assignmentActiveTitle: 'Видані',
       assignmentQueueTitle: 'Черга',
       assignmentSortersTitle: 'Сортери',
       assignmentUnknownTitle: 'Сортера немає в базі',
-      assignmentUnknownText: 'Впишіть PRZ і збережіть привʼязку до REF ID.',
+      assignmentUnknownText: 'Вкажіть POZ і підтвердьте привʼязку до RFID.',
       assignmentAssignedTitle: 'Видано замовлення',
       assignmentCurrentTitle: 'Поточне замовлення',
       assignmentHelpTitle: 'Іди допомагай',
@@ -350,9 +424,10 @@
       assignmentReturnIn: 'Підійди приблизно через',
       assignmentMinutes: 'хв',
       assignmentComplete: 'Завершити',
-      assignmentRelease: 'Повернути',
+      assignmentRelease: 'Повернути в чергу',
       assignmentReady: 'Готовий',
       assignmentParked: 'Запаркований',
+      assignmentPicked: 'Усе спіковано',
       assignmentTransit: 'В дорозі',
       assignmentPicking: 'Пікується',
       assignmentQueued: 'У черзі',
@@ -364,6 +439,8 @@
       assignmentSorterCount: 'сортерів',
       assignmentSorterIdle: 'Вільний',
       assignmentEmptyActive: 'Активних видач немає',
+      assignmentEmptyParked: 'Немає повністю запаркованих квадрантів',
+      assignmentEmptyPicked: 'Немає повністю спікованих квадрантів у дорозі',
       assignmentEmptyPicking: 'Немає квадрантів у пікуванні',
       assignmentEmptyReady: 'Немає готових квадрантів',
       assignmentEmptyQueue: 'Черга порожня',
@@ -377,12 +454,36 @@
       assignmentPrint: 'Друк',
       assignmentDemoLoaded: 'Демо-дані завантажено',
       assignmentResetDone: 'Видачу скинуто',
-      assignmentRefRequired: 'Введіть REF ID',
-      assignmentPrzRequired: 'Введіть PRZ',
+      assignmentRefRequired: 'Введіть рівно 4 цифри POZ',
+      assignmentPrzRequired: 'Введіть логін POZ',
       assignmentConfirmReset: 'Скинути видачу та чергу? Сортери залишаться в базі.',
+      assignmentParkingRefresh: 'Оновити PK',
+      assignmentParkingRefreshing: 'Оновлюю всі сторінки PK...',
+      assignmentParkingFresh: 'PK оновлено',
+      assignmentParkingStale: 'Дані PK застаріли',
+      assignmentParkingNever: 'Живі дані PK ще не отримані',
+      assignmentHistoryImportDone: 'Історію Capture додано: {snapshots} знімків · {events} змін. Чергу не змінено.',
+      assignmentCandidateChanged: 'Кандидат змінився. Оновіть PK і перевірте його ще раз.',
+      assignmentCandidateStale: 'Кандидат застарів. Спочатку оновіть PK.',
+      assignmentCandidateNotReady: 'Кандидат більше не готовий до черги.',
+      assignmentPkStatus: 'Поточний статус PK',
+      assignmentCandidateNotInLatest: 'Немає в останньому оновленні PK',
+      assignmentReviewTitle: 'Потрібна перевірка черги',
+      assignmentReviewText: 'Перший елемент черги зараз не можна видати: оновіть PK/PTL або змініть чергу вручну.',
+      assignmentPickedPercent: 'Спіковано',
+      assignmentFlowPicking: 'Ще пікується',
+      assignmentFlowPicked: 'Усе спіковано',
+      assignmentFlowMoving: 'Контейнери їдуть',
+      assignmentFlowParked: 'Запарковано',
+      assignmentFlowReady: 'Готово',
+      assignmentFlowQueued: 'Черга',
+      assignmentFlowIssued: 'Видано',
+      assignmentFlowPtl: 'На PTL',
+      assignmentFlowSorted: 'Історія',
       autoRefreshOn: 'Автооновлення увімкнено',
       autoRefreshOff: 'Автооновлення вимкнено',
       ptlActionOpenSisu: 'Відкрити в SISU',
+      ptlActionQueueQu: 'Додати QU в чергу',
       ptlActionBlockQu: 'Заблокувати квадрант',
       ptlActionTitle: 'Дії з {PTL}',
       lastMove: 'Останній рух',
@@ -422,6 +523,10 @@
       statusEmpty: 'Пустий',
       statusWaiting: 'Очік.',
       dashboardActive: 'активних',
+      dashboardLastAttempt: 'Спроба',
+      dashboardLastSuccess: 'Успішно',
+      dashboardNeverUpdated: 'Ще немає успішного оновлення',
+      dashboardDataStale: 'дані застаріли',
       dashboardWaitingSetup: 'Очікує налаштування',
       actionAdded: 'Додано',
       actionResolved: 'Знято',
@@ -484,14 +589,14 @@
       settingsPtlTo: 'Do (numer)',
       btnGenerateList: 'Generuj listę',
       settingsAuthTitle: '🔑 Autoryzacja API',
-      settingsAuthDesc: 'Logowanie do SISU otwiera bezpośrednie linki, ale dashboard odświeża dane przez API i potrzebuje Bearer Token. Token działa około 30 minut.',
-      settingsAuthTokenLabel: 'Bearer Token (JWT)',
+      settingsAuthDesc: 'Naciśnij „Połącz SISU” i dokończ oficjalne logowanie przez skanowanie kodu. Nowy Bearer trafi automatycznie tylko do bieżącej karty QuLISTA.',
+      settingsAuthTokenLabel: 'Ręczny Bearer (sposób awaryjny)',
       settingsFFMCenterLabel: 'FFM Center Code',
       settingsApiTemplateLabel: 'Szablon URL API',
       btnSaveAPI: 'Zapisz API',
       btnTestAPI: 'Test API',
-      btnAuthCode: 'Kod autoryzacji',
-      btnAuthBookmarklet: 'QuLISTA Auth',
+      btnAuthCode: 'Połącz SISU',
+      btnAuthDisconnect: 'Odłącz',
       settingsDataTitle: '💾 Zarządzanie danymi',
       settingsDataDesc: 'Eksport i import wszystkich danych aplikacji.',
       btnExport: '📤 Eksport',
@@ -512,7 +617,7 @@
       historySubtabAssignment: 'Wydawanie',
       historySectionBlocked: '📦 Zablokowane kwadranty — dziennik',
       historySectionPtl: '📊 Aktywność PTL — dziennik parsowania',
-      historySectionChecks: '🔎 Kontrole PTL — pełny dziennik',
+      historySectionChecks: '🔎 Kontrole PTL — zmiany i błędy',
       historySectionSessions: '🚚 Sesje sortowania i wywozu',
       historySectionNotes: '📝 Notatki zmiany — dla wszystkich użytkowników',
       historySectionAssignment: '🎛 Wydawanie — dziennik decyzji',
@@ -532,7 +637,7 @@
       historyTableDuration: 'Czas',
       historyTableDetails: 'Szczegóły',
       historyTableAssignmentOrder: 'Zamówienie',
-      historyNoteAuthorPlaceholder: 'Twój login / PRZ',
+      historyNoteAuthorPlaceholder: 'Twój login / POZ',
       historyNoteTargetPlaceholder: 'PTL / QU / temat',
       historyNoteTextPlaceholder: 'Napisz notatkę dla innych użytkowników...',
       historyNotePriorityNormal: 'Zwykła',
@@ -542,6 +647,33 @@
       historyNoteTextRequired: 'Wpisz treść notatki',
       historyNoNotes: 'Brak notatek',
       historyNoAssignment: 'Brak historii wydawania',
+      historyRefresh: '↻ Odśwież',
+      historyPrevious: '← Wstecz',
+      historyNext: 'Dalej →',
+      historyPage: 'Strona',
+      historyPagination: 'Strony historii',
+      historyLoading: 'Ładowanie...',
+      quadrantCardTitle: 'Karta kwadrantu',
+      quadrantCardDescription: 'PK, PTL, kontenery, blokady i sorterzy w jednej osi czasu.',
+      quadrantCardOpen: 'Otwórz kartę',
+      quadrantCardLoading: 'Ładowanie karty...',
+      quadrantCardNoResults: 'Nie znaleziono kwadrantu w zapisanej historii.',
+      quadrantCardResults: 'Znaleziono: {count}',
+      quadrantCardLive: 'Stan live bieżącego uruchomienia',
+      quadrantCardHistorical: 'Stan bieżący nieznany · pokazano ostatni zapis',
+      quadrantCardLastStage: 'Ostatni etap',
+      quadrantCardContainers: 'Kontenery',
+      quadrantCardSorters: 'Sorterzy RFID ↔ POZ',
+      quadrantCardBlocked: 'Aktywna blokada',
+      quadrantCardTimeline: 'Oś ruchu',
+      quadrantCardNoTimeline: 'Nie zapisano jeszcze istotnych zmian.',
+      quadrantLookupLabel: 'Numer kwadrantu',
+      quadrantCardTransit: 'w tranzycie',
+      quadrantCardWay: 'w drodze',
+      quadrantCardMissing: 'brakuje',
+      quadrantCardSourceTime: 'czas źródłowy',
+      quadrantCardUsers: 'Loginy SISU',
+      quadrantCardRuntimeChanged: 'Serwer uruchomiono ponownie. Otwórz kartę ponownie po świeżym odświeżeniu.',
       btnLoadMore: 'Załaduj więcej...',
       emptyHistory: 'Historia jest pusta',
       emptyHistoryHint: 'Wpisy pojawią się po kontrolach PTL i akcjach użytkowników',
@@ -566,6 +698,24 @@
       blockedTrackingNoData: 'Brak świeżych danych o kontenerach',
       blockedContainersProgress: 'Kontenery',
       blockedTransitProgress: 'W tranzycie / w drodze',
+      blockedMissingSkuShow: 'Pokaż brakujące SKU',
+      blockedMissingSkuHide: 'Ukryj brakujące SKU',
+      blockedMissingSkuLoading: 'Pobieram ściany, zamówienia i SKU z SISU…',
+      blockedMissingSkuRetry: 'Spróbuj ponownie',
+      blockedMissingSkuEmpty: 'SISU nie zwróciło brakujących SKU dla tego kwadrantu.',
+      blockedMissingSkuServerOnly: 'Lista SKU jest dostępna tylko w trybie serwerowym QuLISTA.',
+      blockedMissingSkuFailed: 'Nie udało się pobrać listy brakujących SKU.',
+      blockedMissingSkuWalls: 'Ściany z incydentami',
+      blockedMissingSkuOrders: 'Zamówienia',
+      blockedMissingSkuUnique: 'Unikalne SKU',
+      blockedMissingSkuUnits: 'Brakujące sztuki',
+      blockedMissingSkuWall: 'Ściana',
+      blockedMissingSkuCell: 'Komórka',
+      blockedMissingSkuOrder: 'Zamówienie',
+      blockedMissingSkuExpected: 'Oczekiwano',
+      blockedMissingSkuScanned: 'Przesortowano',
+      blockedMissingSkuMissing: 'Brakuje',
+      blockedMissingSkuWallBarcode: 'Kod kreskowy ściany',
       toastFillMissingQty: 'Wpisz liczbę brakujących sztuk',
       toastFillPhysicalPtl: 'Wpisz fizyczny PTL',
       toastBlockedReady: 'Kwadrant jest gotowy do dosortowania',
@@ -580,20 +730,28 @@
       modalLinkInput: 'Szablon URL (wstaw {PTL})',
       modalLinkPreview: 'Przykład: dla PTL023A →',
       authTokenSaved: 'Bearer Token zapisany.',
-      authTokenSavedBridge: 'Bearer Token odebrany z SISU i zapisany. Możesz nacisnąć "Test API".',
+      authTokenSavedBridge: 'SISU połączone. Nowy Bearer zapisano tylko dla tej karty.',
       authTokenInvalid: 'To nie wygląda jak Bearer Token. Potrzebny jest format: Bearer eyJ...',
       authTokenReceivedAuto: 'Bearer Token odebrany automatycznie ✓',
-      authBookmarkCopiedStatus: 'Zakładka QuLISTA Auth została skopiowana. Przeciągnij ją na pasek zakładek Edge/Chrome albo utwórz zakładkę z tym URL.',
-      authBookmarkCopiedToast: 'Zakładka autoryzacji skopiowana',
-      authHelperStatus: 'SISU otwarte w Edge/Chrome. Szybko: na stronie SISU kliknij zakładkę QuLISTA Auth. Bez zakładki: F12 -> Console -> wklej skopiowany kod -> Enter.',
-      authHelperCopiedToast: 'Kod dla SISU skopiowany',
-      authHelperAlertSent: 'QuLISTA: Bearer Token wysłany do aplikacji. Dopóki ta karta SISU jest otwarta, helper będzie utrzymywać aktywność i sprawdzać odnowienia tokena.',
-      authHelperAlertNotFound: 'QuLISTA: token nie znaleziony. Otwórz PTL w SISU po zalogowaniu i kliknij helper jeszcze raz.',
+      authBridgeOpeningStatus: 'Otwieram SISU…',
+      authBridgeWaitingStatus: 'SISU otwarte. Dokończ logowanie przez skanowanie kodu; QuLISTA odbierze Bearer automatycznie.',
+      authBridgeLoginRequiredStatus: 'Dokończ oficjalne logowanie w otwartym oknie SISU.',
+      authBridgeTokenTooOldStatus: 'SISU przekazało Bearer ważny krócej niż 10 minut. Poczekaj na odnowienie albo zaloguj się ponownie.',
+      authBridgeTokenRejectedStatus: 'Bearer został odrzucony przez SISU. Czekam na odnowiony token z otwartego okna SISU.',
+      authBridgeConnectedUntilStatus: 'SISU połączone do {time}. Nie zamykaj okna SISU — odnowiony Bearer zostanie odebrany automatycznie.',
+      authBridgeWindowClosedStatus: 'Okno SISU zostało zamknięte. Bieżący Bearer działa do {time}, ale autoodnowienie jest zatrzymane — połącz SISU ponownie.',
+      authBridgeReconnectStatus: 'Bearer działa do {time}, ale po przeładowaniu autoodnowienie jest wyłączone. Naciśnij ponownie „Połącz SISU”.',
+      authBridgeExtensionMissingStatus: 'Most autoryzacji nie odpowiedział. Zaktualizuj rozszerzenie QuLISTA Work Capture i przeładuj SISU.',
+      authBridgeNetworkUnavailableStatus: 'Rozszerzenie nie może odczytać żądań SISU. Zamknij DevTools w oknie SISU, zaktualizuj rozszerzenie do 0.4.0 i połącz SISU ponownie.',
+      authBridgePopupBlockedStatus: 'Przeglądarka zablokowała okno SISU. Zezwól na wyskakujące okna i spróbuj ponownie.',
+      authBridgeLocalOnlyStatus: 'Automatyczne połączenie działa na tym komputerze przez http://localhost:3000. Tutaj możesz użyć ręcznego Bearer.',
+      authBridgeDisconnectedStatus: 'SISU odłączone od tej karty QuLISTA.',
+      authBridgeDisconnectedToast: 'SISU odłączone',
       apiSettingsSaved: 'Ustawienia API zapisane ✓',
-      apiNoBearerStatus: 'Brak Bearer Token. Pobierz token przez QuLISTA Auth albo wklej Bearer eyJ...',
+      apiNoBearerStatus: 'Brak Bearer Token. Połącz SISU albo wklej Bearer ręcznie.',
       apiNoBearerToast: 'Brak Bearer Token',
-      authTokenExpiredStatus: 'Bearer Token wygasł. Pobierz nowy przez QuLISTA Auth.',
-      authTokenExpiringStatus: 'Bearer Token zaraz wygaśnie. Otwórz SISU i kliknij QuLISTA Auth, aby odnowić token.',
+      authTokenExpiredStatus: 'Bearer Token wygasł. Połącz SISU i w razie potrzeby zaloguj się ponownie kodem.',
+      authTokenExpiringStatus: 'Bearer Token zaraz wygaśnie. Zostaw SISU otwarte dla automatycznego odnowienia albo połącz je ponownie.',
       authTokenExpiredToast: 'Bearer Token wygasł',
       authTokenExpiringToast: 'Bearer Token zaraz wygaśnie',
       apiTesting: 'Testuję',
@@ -619,7 +777,6 @@
       runnerFilterIssue: 'Problemy',
       runnerFilterAll: 'Wszystkie',
       runnerSearchPlaceholder: 'Szukaj PTL / QU / POZ...',
-      runnerNamePlaceholder: 'Login wolrunnera',
       runnerRefresh: 'Odśwież',
       runnerReady: 'Gotowe do wywozu',
       runnerDone: 'Zaparkowane',
@@ -639,17 +796,17 @@
       runnerOpenCount: 'do wywozu',
       runnerIssueCount: 'problemów',
       runnerCompletedToday: 'wykonano dziś',
-      runnerNameRequired: 'Wpisz login wolrunnera',
       runnerIssuePrompt: 'Powód: brak wózków, już zabrane, nie znaleziono...',
       runnerTaskCreatedToast: 'PTL dodany do wywozu',
       runnerTaskDoneToast: 'Zadanie zamknięte',
       runnerTaskIssueToast: 'Zadanie oznaczone jako problem',
       runnerTaskReopenToast: 'Zadanie przywrócone',
       assignmentTitle: 'Wydawanie kwadrantów',
-      assignmentSubtitle: '{orders} zamówień · {sorters} sorterów',
+      assignmentSubtitle: '{orders} aktywnych kwadrantów',
       assignmentImport: 'Import FSK',
       assignmentImportTitle: 'Dane FSK / parkingu',
-      assignmentImportText: 'Zaimportuj JSON lub TXT z Network/QuLISTA Capture. Tokeny są usuwane przed wysłaniem.',
+      assignmentImportText: 'Historyczne Capture nie zasilają stanu roboczego. Kandydaci pojawiają się dopiero po świeżym odświeżeniu PK.',
+      assignmentCaptureImportDisabled: 'Capture nie został zaimportowany: wykonaj świeże odświeżenie PK.',
       assignmentImportEmpty: 'Nie zaimportowano jeszcze pliku',
       assignmentImportReading: 'Odczytuję i przetwarzam plik...',
       assignmentImportDone: 'Zaimportowano: {count} · gotowe: {ready} · pickowane: {picking}',
@@ -658,22 +815,25 @@
       assignmentDemo: 'Dane demo',
       assignmentRefresh: 'Odśwież',
       assignmentReset: 'Reset',
-      assignmentRefLabel: 'REF ID sortera',
-      assignmentRefPlaceholder: 'Przyłóż kartę albo wpisz REF...',
+      assignmentRefLabel: '4 cyfry POZ',
+      assignmentRefPlaceholder: '4946',
       assignmentIssue: 'Wydaj',
       assignmentRegisterTitle: 'Nowy sorter',
-      assignmentPrzPlaceholder: 'PRZ / POZ',
+      assignmentPrzPlaceholder: 'POZ, na przykład POZ4946',
+      assignmentPozLabel: 'Login POZ',
+      assignmentNameLabel: 'Imię sortera (opcjonalnie)',
       assignmentNamePlaceholder: 'Imię (opcjonalnie)',
       assignmentSaveSorter: 'Zapisz',
-      assignmentWaitingEyebrow: 'Oczekuje na REF ID',
-      assignmentWaitingTitle: 'Przyłóż kartę sortera',
-      assignmentWaitingText: 'System sprawdzi bazę sorterów i wyda najlepiej pasujące zamówienie.',
+      assignmentWaitingEyebrow: 'Oczekuje na POZ',
+      assignmentWaitingTitle: 'Wpisz 4 cyfry',
+      assignmentWaitingText: 'System wyda pierwszy kwadrant z ręcznej kolejki.',
       assignmentAddOrderTitle: 'Dodaj zamówienie testowe',
       assignmentAddOrder: 'Dodaj',
       assignmentSourceLocation: 'PK',
       assignmentHomePtl: 'Bazowy PTL',
       assignmentRecommendedPtl: 'Rekom. PTL',
       assignmentActualPtl: 'Faktyczny PTL',
+      assignmentAssignedPtl: 'Przydzielony PTL',
       assignmentOnPtl: 'Na PTL',
       assignmentPkPlaceholder: 'PK014',
       assignmentRecommendedPtlPlaceholder: 'auto z PK',
@@ -685,13 +845,15 @@
       assignmentDemoNoteParked: 'Kontenery są już na PK',
       assignmentDemoNoteTransit: 'Część kontenerów jeszcze jedzie',
       assignmentDemoNotePicking: 'Kwadrant jest jeszcze pickowany',
-      assignmentPickingTitle: 'Pickowane',
+      assignmentParkedTitle: 'Wszystkie kontenery zaparkowane',
+      assignmentPickedTitle: 'Wszystko spickowane, kontenery jadą',
+      assignmentPickingTitle: 'Jeszcze pickowane',
       assignmentReadyTitle: 'Gotowe',
       assignmentActiveTitle: 'Wydane',
       assignmentQueueTitle: 'Kolejka',
       assignmentSortersTitle: 'Sorterzy',
       assignmentUnknownTitle: 'Sortera nie ma w bazie',
-      assignmentUnknownText: 'Wpisz PRZ i zapisz powiązanie z REF ID.',
+      assignmentUnknownText: 'Wpisz POZ i potwierdź powiązanie z RFID.',
       assignmentAssignedTitle: 'Wydano zamówienie',
       assignmentCurrentTitle: 'Bieżące zamówienie',
       assignmentHelpTitle: 'Idź pomagać',
@@ -702,6 +864,7 @@
       assignmentRelease: 'Wróć do kolejki',
       assignmentReady: 'Gotowe',
       assignmentParked: 'Zaparkowane',
+      assignmentPicked: 'Wszystko spickowane',
       assignmentTransit: 'W drodze',
       assignmentPicking: 'Pickowane',
       assignmentQueued: 'W kolejce',
@@ -713,6 +876,8 @@
       assignmentSorterCount: 'sorterów',
       assignmentSorterIdle: 'Wolny',
       assignmentEmptyActive: 'Brak aktywnych wydań',
+      assignmentEmptyParked: 'Brak w pełni zaparkowanych kwadrantów',
+      assignmentEmptyPicked: 'Brak spickowanych kwadrantów w drodze',
       assignmentEmptyPicking: 'Brak pickowanych kwadrantów',
       assignmentEmptyReady: 'Brak gotowych kwadrantów',
       assignmentEmptyQueue: 'Kolejka pusta',
@@ -726,12 +891,36 @@
       assignmentPrint: 'Drukuj',
       assignmentDemoLoaded: 'Dane demo załadowane',
       assignmentResetDone: 'Wydawanie zresetowane',
-      assignmentRefRequired: 'Wpisz REF ID',
-      assignmentPrzRequired: 'Wpisz PRZ',
+      assignmentRefRequired: 'Wpisz dokładnie 4 cyfry POZ',
+      assignmentPrzRequired: 'Wpisz login POZ',
       assignmentConfirmReset: 'Zresetować wydawanie i kolejkę? Sorterzy zostaną w bazie.',
+      assignmentParkingRefresh: 'Odśwież PK',
+      assignmentParkingRefreshing: 'Odświeżam wszystkie strony PK...',
+      assignmentParkingFresh: 'PK odświeżone',
+      assignmentParkingStale: 'Dane PK są nieaktualne',
+      assignmentParkingNever: 'Nie pobrano jeszcze danych PK na żywo',
+      assignmentHistoryImportDone: 'Dodano historię Capture: {snapshots} migawek · {events} zmian. Kolejka bez zmian.',
+      assignmentCandidateChanged: 'Kandydat się zmienił. Odśwież PK i sprawdź go ponownie.',
+      assignmentCandidateStale: 'Kandydat jest nieaktualny. Najpierw odśwież PK.',
+      assignmentCandidateNotReady: 'Kandydat nie jest już gotowy do kolejki.',
+      assignmentPkStatus: 'Aktualny status PK',
+      assignmentCandidateNotInLatest: 'Brak w ostatnim odświeżeniu PK',
+      assignmentReviewTitle: 'Kolejka wymaga sprawdzenia',
+      assignmentReviewText: 'Pierwszego elementu kolejki nie można teraz wydać: odśwież PK/PTL albo zmień kolejkę ręcznie.',
+      assignmentPickedPercent: 'Spickowano',
+      assignmentFlowPicking: 'Jeszcze pickowane',
+      assignmentFlowPicked: 'Wszystko spickowane',
+      assignmentFlowMoving: 'Kontenery jadą',
+      assignmentFlowParked: 'Zaparkowane',
+      assignmentFlowReady: 'Gotowe',
+      assignmentFlowQueued: 'Kolejka',
+      assignmentFlowIssued: 'Wydane',
+      assignmentFlowPtl: 'Na PTL',
+      assignmentFlowSorted: 'Historia',
       autoRefreshOn: 'Autoodświeżanie włączone',
       autoRefreshOff: 'Autoodświeżanie wyłączone',
       ptlActionOpenSisu: 'Otwórz w SISU',
+      ptlActionQueueQu: 'Dodaj QU do kolejki',
       ptlActionBlockQu: 'Zablokuj kwadrant',
       ptlActionTitle: 'Akcje dla {PTL}',
       lastMove: 'Ostatni ruch',
@@ -771,6 +960,10 @@
       statusEmpty: 'Pusty',
       statusWaiting: 'Oczek.',
       dashboardActive: 'aktywnych',
+      dashboardLastAttempt: 'Próba',
+      dashboardLastSuccess: 'Sukces',
+      dashboardNeverUpdated: 'Brak udanego odświeżenia',
+      dashboardDataStale: 'dane są nieaktualne',
       dashboardWaitingSetup: 'Oczekiwanie na konfigurację',
       actionAdded: 'Dodano',
       actionResolved: 'Usunięto',
@@ -789,47 +982,58 @@
   // ============================================
   // State
   // ============================================
-  const migratedAuthToken = sessionStorage.getItem(STORAGE.AUTH_TOKEN)
-    || localStorage.getItem(STORAGE.AUTH_TOKEN)
-    || '';
-  localStorage.removeItem(STORAGE.AUTH_TOKEN);
+  const migratedAuthToken = sessionStorage.getItem(STORAGE.AUTH_TOKEN) || '';
+  safeRemoveLocalStorage(STORAGE.AUTH_TOKEN);
 
   let state = {
     blocked: normalizeBlockedEntriesClient(loadJSON(STORAGE.BLOCKED, [])),
     linkTemplate: localStorage.getItem(STORAGE.LINK_TEMPLATE) || DEFAULT_LINK_TEMPLATE,
     refreshInterval: parseInt(localStorage.getItem(STORAGE.REFRESH_INTERVAL)) || DEFAULT_REFRESH_INTERVAL,
     ptlList: loadJSON(STORAGE.PTL_LIST, []),
-    dashboardData: loadJSON(STORAGE.DASHBOARD_DATA, {}),
+    dashboardData: {},
     runnerTasks: loadJSON(STORAGE.RUNNER_TASKS, []),
     assignment: loadJSON(STORAGE.ASSIGNMENT, { sorters: [], orders: [], events: [], settings: {} }),
-    runnerName: localStorage.getItem(STORAGE.RUNNER_NAME) || '',
+    parking: { current: [], events: [], snapshots: [], latestLiveSnapshot: null, stats: {} },
+    quadrantCardData: null,
+    serverRuntimeId: null,
     gridColumns: parseInt(localStorage.getItem(STORAGE.GRID_COLUMNS)) || 4,
     autoRefresh: localStorage.getItem(STORAGE.AUTO_REFRESH) === 'true',
     lang: localStorage.getItem(STORAGE.LANG) || 'uk',
     authToken: migratedAuthToken,
     ffmCenter: localStorage.getItem(STORAGE.FFM_CENTER) || 'ZARAPOL',
     apiTemplate: localStorage.getItem(STORAGE.API_TEMPLATE) || DEFAULT_API_TEMPLATE,
-    ptlStatusApi: localStorage.getItem(STORAGE.PTL_STATUS_API) || DEFAULT_PTL_STATUS_API,
+    ptlStatusApi: normalizePTLStatusApi(localStorage.getItem(STORAGE.PTL_STATUS_API)),
   };
+  const pendingRunnerCompletionIds = new Set();
+  const pendingCheckHistoryRecords = [];
+  let pendingCheckHistoryFlushPromise = null;
+  let pendingCheckHistoryRetryTimer = null;
+  const CHECK_HISTORY_BATCH_SIZE = 500;
+  const CHECK_HISTORY_RETRY_DELAY_MS = 5_000;
+
+  function filterPendingRunnerCompletions(tasks) {
+    return (Array.isArray(tasks) ? tasks : [])
+      .filter(task => !pendingRunnerCompletionIds.has(task?.id));
+  }
 
   // Migration: if the saved link template points to the API or is missing the {PTL} placeholder, revert it.
   if (state.linkTemplate.includes('sisuapi.inditex.com') || !state.linkTemplate.includes('{PTL}')) {
     state.linkTemplate = DEFAULT_LINK_TEMPLATE;
-    localStorage.setItem(STORAGE.LINK_TEMPLATE, state.linkTemplate);
+    safeSetLocalStorage(STORAGE.LINK_TEMPLATE, state.linkTemplate);
   }
   if (!state.apiTemplate.includes('{PTL}')) {
     state.apiTemplate = DEFAULT_API_TEMPLATE;
-    localStorage.setItem(STORAGE.API_TEMPLATE, state.apiTemplate);
+    safeSetLocalStorage(STORAGE.API_TEMPLATE, state.apiTemplate);
   }
-  if (!state.ptlStatusApi) {
-    state.ptlStatusApi = DEFAULT_PTL_STATUS_API;
-    localStorage.setItem(STORAGE.PTL_STATUS_API, state.ptlStatusApi);
+  if (!state.ptlStatusApi || localStorage.getItem(STORAGE.PTL_STATUS_API) === LEGACY_PTL_STATUS_API) {
+    state.ptlStatusApi = normalizePTLStatusApi(state.ptlStatusApi);
+    safeSetLocalStorage(STORAGE.PTL_STATUS_API, state.ptlStatusApi);
   }
   const normalizedStoredAuthToken = normalizeAuthToken(state.authToken);
   if (state.authToken && !normalizedStoredAuthToken) {
     state.authToken = '';
     sessionStorage.removeItem(STORAGE.AUTH_TOKEN);
-    localStorage.removeItem(STORAGE.AUTH_TOKEN);
+    safeRemoveLocalStorage(STORAGE.AUTH_TOKEN);
   } else {
     state.authToken = normalizedStoredAuthToken || '';
     if (state.authToken) sessionStorage.setItem(STORAGE.AUTH_TOKEN, state.authToken);
@@ -888,6 +1092,7 @@
       expiresInSec: null,
       isExpired: null,
       iat: null,
+      nbf: null,
     };
 
     try {
@@ -902,6 +1107,7 @@
         info.isExpired = info.expiresInSec <= 0;
       }
       if (typeof parsed.iat === 'number') info.iat = parsed.iat;
+      if (typeof parsed.nbf === 'number') info.nbf = parsed.nbf;
     } catch {
       info.payloadReadable = false;
     }
@@ -985,13 +1191,13 @@
     const normalized = normalizeAuthToken(token);
     if (!normalized) return false;
 
+    const changed = state.authToken !== normalized;
     state.authToken = normalized;
     sessionStorage.setItem(STORAGE.AUTH_TOKEN, normalized);
+    safeRemoveLocalStorage(STORAGE.AUTH_TOKEN);
 
     const settingsAuth = $('#settingsAuthToken');
-    if (settingsAuth) settingsAuth.value = normalized;
-    const modalAuth = $('#modalAuthTokenInput');
-    if (modalAuth) modalAuth.value = normalized;
+    if (settingsAuth) settingsAuth.value = '';
 
     const statusEl = $('#apiTestStatus');
     if (statusEl) {
@@ -1000,13 +1206,25 @@
         : t('authTokenSaved');
     }
     clientLog('info', 'auth_token_saved', { source, auth: getAuthTokenInfo(normalized) });
+    if (changed) {
+      queueMicrotask(() => {
+        requestDashboardRefresh('auth_token_changed');
+        requestParkingRefresh('auth_token_changed');
+      });
+    }
     return true;
   }
 
-  function clearAuthToken() {
+  function clearAuthToken(statusKey = '') {
     state.authToken = '';
     sessionStorage.removeItem(STORAGE.AUTH_TOKEN);
-    localStorage.removeItem(STORAGE.AUTH_TOKEN);
+    safeRemoveLocalStorage(STORAGE.AUTH_TOKEN);
+    const settingsAuth = $('#settingsAuthToken');
+    if (settingsAuth) settingsAuth.value = '';
+    if (statusKey) {
+      const statusEl = $('#apiTestStatus');
+      if (statusEl) statusEl.textContent = t(statusKey);
+    }
   }
 
   function warnInvalidAuthToken(statusEl) {
@@ -1016,46 +1234,300 @@
     clientLog('warn', 'auth_token_invalid_format');
   }
 
-  function isTrustedAuthBridgeOrigin(origin) {
+  function isTrustedQuListaAuthOrigin(origin) {
     try {
       const parsed = new URL(origin);
-      return parsed.protocol === 'https:' && (
-        parsed.hostname === 'inditex.com' ||
-        parsed.hostname.endsWith('.inditex.com') ||
-        parsed.hostname === 'inviteks.com' ||
-        parsed.hostname.endsWith('.inviteks.com')
-      );
+      return parsed.origin === origin
+        && parsed.protocol === 'http:'
+        && ['localhost', '127.0.0.1'].includes(parsed.hostname)
+        && ['3000', '3100'].includes(parsed.port);
     } catch {
       return false;
     }
   }
 
-  function receiveAuthTokenFromBridge(token) {
-    if (!saveAuthToken(token, 'bridge')) {
+  function createSecureNonce() {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    return btoa(String.fromCharCode(...bytes))
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+  }
+
+  function encodeAuthBridgeWindowName(appOrigin, sessionNonce) {
+    const payload = btoa(JSON.stringify({
+      version: AUTH_BRIDGE_VERSION,
+      appOrigin,
+      sessionNonce,
+    })).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+    return `qulista-auth:${payload}`;
+  }
+
+  function setAuthBridgeStatus(message) {
+    const statusEl = $('#apiTestStatus');
+    if (statusEl) statusEl.textContent = message;
+  }
+
+  function safeAuthBridgeCode(value, fallback = 'unknown') {
+    const text = String(value || '').trim().toLowerCase();
+    return /^[a-z0-9_-]{1,64}$/.test(text) ? text : fallback;
+  }
+
+  function safeAuthBridgeInfo(value) {
+    const exp = Number(value?.exp);
+    const expiresInSec = Number(value?.expiresInSec);
+    const tokenLength = Number(value?.tokenLength);
+    const revision = Number(value?.revision);
+    return {
+      source: safeAuthBridgeCode(value?.source),
+      exp: Number.isFinite(exp) ? exp : null,
+      expiresInSec: Number.isFinite(expiresInSec) ? Math.floor(expiresInSec) : null,
+      tokenLength: Number.isFinite(tokenLength) ? tokenLength : null,
+      revision: Number.isFinite(revision) ? revision : null,
+    };
+  }
+
+  function resetAuthBridgeSession() {
+    if (authBridgeReadyTimer) clearTimeout(authBridgeReadyTimer);
+    if (authBridgeWindowMonitor) clearInterval(authBridgeWindowMonitor);
+    authBridgeReadyTimer = null;
+    authBridgeWindowMonitor = null;
+    authBridgeChallenge = null;
+    authBridgeDocumentNonce = '';
+    authBridgeSessionNonce = '';
+    authBridgeWindow = null;
+  }
+
+  function signalAuthBridgeDisconnect() {
+    if (!authBridgeWindow || !authBridgeSessionNonce || !authBridgeDocumentNonce) return;
+    try {
+      authBridgeWindow.postMessage({
+        type: 'qulista-auth-disconnect',
+        version: AUTH_BRIDGE_VERSION,
+        sessionNonce: authBridgeSessionNonce,
+        documentNonce: authBridgeDocumentNonce,
+      }, SISU_AUTH_ORIGIN);
+    } catch {}
+  }
+
+  function requestAuthBridgeToken() {
+    if (!authBridgeWindow || !authBridgeSessionNonce || !authBridgeDocumentNonce) return false;
+    if (authBridgeChallenge && authBridgeChallenge.expiresAt >= Date.now()) return true;
+    const challenge = createSecureNonce();
+    const expiresAt = Date.now() + AUTH_BRIDGE_CHALLENGE_TTL_MS;
+    authBridgeChallenge = { challenge, expiresAt, documentNonce: authBridgeDocumentNonce };
+    try {
+      authBridgeWindow.postMessage({
+        type: 'qulista-auth-challenge',
+        version: AUTH_BRIDGE_VERSION,
+        sessionNonce: authBridgeSessionNonce,
+        documentNonce: authBridgeDocumentNonce,
+        challenge,
+        expiresAt,
+      }, SISU_AUTH_ORIGIN);
+      return true;
+    } catch {
+      authBridgeChallenge = null;
+      return false;
+    }
+  }
+
+  function receiveAuthTokenFromBridge(token, source = 'unknown') {
+    const normalized = normalizeAuthToken(token);
+    const info = getAuthTokenInfo(normalized);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (!normalized || !Number.isFinite(Number(info.exp))) {
       warnInvalidAuthToken($('#apiTestStatus'));
       return false;
     }
+    if (Number(info.expiresInSec) <= PARKING_MIN_TOKEN_TTL_SEC
+        || (Number.isFinite(Number(info.nbf)) && Number(info.nbf) > nowSeconds + 30)) {
+      setAuthBridgeStatus(t('authBridgeTokenTooOldStatus'));
+      clientLog('warn', 'auth_bridge_token_rejected_ttl', {
+        source: safeAuthBridgeCode(source),
+        auth: info,
+      });
+      return false;
+    }
+    if (!saveAuthToken(normalized, 'bridge')) return false;
+    const time = new Date(Number(info.exp) * 1000).toLocaleTimeString(state.lang === 'pl' ? 'pl-PL' : 'uk-UA', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    setAuthBridgeStatus(t('authBridgeConnectedUntilStatus').replace('{time}', time));
+    clientLog('info', 'auth_bridge_token_accepted', {
+      source: safeAuthBridgeCode(source),
+      auth: info,
+    });
     showToast(t('authTokenReceivedAuto'), 'success');
     return true;
   }
 
-  function initAuthBridge() {
-    window.addEventListener('message', (event) => {
-      const data = event.data || {};
-      if (data.type !== 'qulista-auth-token') return;
-      if (!isTrustedAuthBridgeOrigin(event.origin)) {
-        clientLog('warn', 'auth_bridge_rejected_origin', { origin: event.origin });
-        return;
-      }
-      receiveAuthTokenFromBridge(data.token);
-    });
+  function handleAuthBridgeMessage(event) {
+    if (!authBridgeWindow
+        || event.source !== authBridgeWindow
+        || event.origin !== SISU_AUTH_ORIGIN) return;
+    const data = event.data || {};
+    if (data.version !== AUTH_BRIDGE_VERSION
+        || data.sessionNonce !== authBridgeSessionNonce) return;
 
-    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-    const token = hash.get('qulistaAuthToken');
-    if (token) {
-      receiveAuthTokenFromBridge(token);
-      window.history.replaceState(null, document.title, window.location.pathname + window.location.search);
+    if (data.type === 'qulista-auth-ready') {
+      if (!/^[A-Za-z0-9_-]{32,64}$/.test(String(data.documentNonce || ''))) return;
+      authBridgeDocumentNonce = data.documentNonce;
+      authBridgeChallenge = null;
+      if (authBridgeReadyTimer) clearTimeout(authBridgeReadyTimer);
+      authBridgeReadyTimer = null;
+      setAuthBridgeStatus(!data.capabilities?.network && data.reason
+        ? t('authBridgeNetworkUnavailableStatus')
+        : t('authBridgeWaitingStatus'));
+      clientLog('info', 'auth_bridge_ready', {
+        extensionVersion: /^\d+\.\d+\.\d+$/.test(String(data.extensionVersion || ''))
+          ? data.extensionVersion
+          : null,
+        network: Boolean(data.capabilities?.network),
+        storage: Boolean(data.capabilities?.storage),
+        networkMode: safeAuthBridgeCode(data.networkMode, 'none'),
+        reason: data.reason ? safeAuthBridgeCode(data.reason) : null,
+      });
+      requestAuthBridgeToken();
+      return;
     }
+
+    if (data.documentNonce !== authBridgeDocumentNonce || !authBridgeDocumentNonce) return;
+    if (data.type === 'qulista-auth-diagnostic') {
+      if (data.stage === 'network_bridge' && ['error', 'detached'].includes(data.status)) {
+        setAuthBridgeStatus(t('authBridgeNetworkUnavailableStatus'));
+      } else if (data.stage === 'network_bridge' && data.status === 'ready') {
+        const info = getAuthTokenInfo(state.authToken);
+        if (Number.isFinite(Number(info.exp)) && Number(info.exp) > Date.now() / 1000) {
+          const time = new Date(Number(info.exp) * 1000).toLocaleTimeString(state.lang === 'pl' ? 'pl-PL' : 'uk-UA', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setAuthBridgeStatus(t('authBridgeConnectedUntilStatus').replace('{time}', time));
+        } else {
+          setAuthBridgeStatus(t('authBridgeWaitingStatus'));
+        }
+      }
+      clientLog(['error', 'detached'].includes(data.status) ? 'warn' : 'info', 'auth_bridge_diagnostic', {
+        stage: safeAuthBridgeCode(data.stage),
+        status: safeAuthBridgeCode(data.status),
+        mode: data.mode ? safeAuthBridgeCode(data.mode) : null,
+        reason: data.reason ? safeAuthBridgeCode(data.reason) : null,
+      });
+      return;
+    }
+    if (data.type === 'qulista-auth-token-available') {
+      clientLog('info', 'auth_bridge_token_available', {
+        source: safeAuthBridgeCode(data.source),
+        auth: safeAuthBridgeInfo(data.auth),
+      });
+      requestAuthBridgeToken();
+      return;
+    }
+    if (data.type === 'qulista-auth-status' && data.status === 'login_required') {
+      authBridgeChallenge = null;
+      setAuthBridgeStatus(t('authBridgeLoginRequiredStatus'));
+      clientLog('info', 'auth_bridge_status', {
+        status: 'login_required',
+        source: data.source ? safeAuthBridgeCode(data.source) : null,
+      });
+      return;
+    }
+    if (data.type === 'qulista-auth-status' && data.status === 'token_expiring') {
+      authBridgeChallenge = null;
+      setAuthBridgeStatus(t('authBridgeTokenTooOldStatus'));
+      clientLog('warn', 'auth_bridge_status', {
+        status: 'token_expiring',
+        source: data.source ? safeAuthBridgeCode(data.source) : null,
+      });
+      return;
+    }
+    if (data.type === 'qulista-auth-status' && data.status === 'bridge_unavailable') {
+      authBridgeChallenge = null;
+      setAuthBridgeStatus(t('authBridgeNetworkUnavailableStatus'));
+      clientLog('warn', 'auth_bridge_status', {
+        status: 'bridge_unavailable',
+        reason: data.reason ? safeAuthBridgeCode(data.reason) : null,
+      });
+      return;
+    }
+    if (data.type !== 'qulista-auth-token') return;
+
+    const pending = authBridgeChallenge;
+    if (!pending
+        || pending.expiresAt < Date.now()
+        || pending.documentNonce !== data.documentNonce
+        || pending.challenge !== data.challenge) return;
+    authBridgeChallenge = null;
+    clientLog('info', 'auth_bridge_token_received', {
+      source: safeAuthBridgeCode(data.source),
+      auth: safeAuthBridgeInfo(data.auth),
+    });
+    receiveAuthTokenFromBridge(data.token, data.source);
+  }
+
+  function startSisuAuthBridge() {
+    signalAuthBridgeDisconnect();
+    resetAuthBridgeSession();
+    if (!isTrustedQuListaAuthOrigin(window.location.origin)) {
+      setAuthBridgeStatus(t('authBridgeLocalOnlyStatus'));
+      showToast(t('authBridgeLocalOnlyStatus'), 'error');
+      return false;
+    }
+
+    const sessionNonce = createSecureNonce();
+    const windowName = encodeAuthBridgeWindowName(window.location.origin, sessionNonce);
+    setAuthBridgeStatus(t('authBridgeOpeningStatus'));
+    const opened = window.open(SISU_AUTH_URL, windowName);
+    if (!opened) {
+      setAuthBridgeStatus(t('authBridgePopupBlockedStatus'));
+      showToast(t('authBridgePopupBlockedStatus'), 'error');
+      return false;
+    }
+
+    authBridgeWindow = opened;
+    authBridgeSessionNonce = sessionNonce;
+    setAuthBridgeStatus(t('authBridgeWaitingStatus'));
+    authBridgeWindowMonitor = setInterval(() => {
+      if (!authBridgeWindow?.closed) return;
+      const info = getAuthTokenInfo(state.authToken);
+      clientLog('warn', 'auth_bridge_window_closed', { auth: info });
+      resetAuthBridgeSession();
+      if (Number.isFinite(Number(info.exp)) && Number(info.exp) > Date.now() / 1000) {
+        const time = new Date(Number(info.exp) * 1000).toLocaleTimeString(state.lang === 'pl' ? 'pl-PL' : 'uk-UA', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        setAuthBridgeStatus(t('authBridgeWindowClosedStatus').replace('{time}', time));
+      } else {
+        setAuthBridgeStatus(t('authBridgeDisconnectedStatus'));
+      }
+    }, 2000);
+    authBridgeReadyTimer = setTimeout(() => {
+      if (authBridgeSessionNonce === sessionNonce && !authBridgeDocumentNonce) {
+        setAuthBridgeStatus(t('authBridgeExtensionMissingStatus'));
+        clientLog('warn', 'auth_bridge_ready_timeout', {
+          timeoutMs: AUTH_BRIDGE_READY_TIMEOUT_MS,
+        });
+      }
+    }, AUTH_BRIDGE_READY_TIMEOUT_MS);
+    clientLog('info', 'auth_bridge_started', { appOrigin: window.location.origin });
+    return true;
+  }
+
+  function disconnectSisuAuth() {
+    signalAuthBridgeDisconnect();
+    resetAuthBridgeSession();
+    clearAuthToken('authBridgeDisconnectedStatus');
+    showToast(t('authBridgeDisconnectedToast'), 'info');
+    clientLog('info', 'auth_bridge_disconnected');
+  }
+
+  function initAuthBridge() {
+    window.addEventListener('message', handleAuthBridgeMessage);
+    window.addEventListener('pagehide', signalAuthBridgeDisconnect);
   }
 
   function initClientDiagnostics() {
@@ -1129,7 +1601,8 @@
   function clearDashboardData(reason) {
     state.dashboardData = {};
     dashboardCheckProgress = {};
-    localStorage.setItem(STORAGE.DASHBOARD_DATA, '{}');
+    if (isServerMode()) safeRemoveLocalStorage(STORAGE.DASHBOARD_DATA);
+    else safeSetLocalJSON(STORAGE.DASHBOARD_DATA, {});
     clientLog('warn', 'dashboard_stale_errors_cleared', { reason });
   }
 
@@ -1235,8 +1708,6 @@
     }
     const runnerSearch = $('#runnerSearch');
     if (runnerSearch) runnerSearch.placeholder = t('runnerSearchPlaceholder');
-    const runnerName = $('#runnerName');
-    if (runnerName) runnerName.placeholder = t('runnerNamePlaceholder');
     const btnRefreshRunner = $('#btnRefreshRunner');
     if (btnRefreshRunner) btnRefreshRunner.textContent = t('runnerRefresh');
     const emptyRunnerText = document.querySelector('#runnerEmpty .empty-state__text');
@@ -1252,21 +1723,29 @@
     const btnAssignmentDemo = $('#btnAssignmentDemo');
     if (btnAssignmentDemo) btnAssignmentDemo.textContent = t('assignmentDemo');
     const btnAssignmentRefresh = $('#btnAssignmentRefresh');
-    if (btnAssignmentRefresh) btnAssignmentRefresh.textContent = t('assignmentRefresh');
-    const btnAssignmentReset = $('#btnAssignmentReset');
-    if (btnAssignmentReset) btnAssignmentReset.textContent = t('assignmentReset');
+    if (btnAssignmentRefresh) btnAssignmentRefresh.textContent = t('assignmentParkingRefresh');
     const assignmentRefLabel = document.querySelector('label[for="assignmentRefInput"]');
     if (assignmentRefLabel) assignmentRefLabel.textContent = t('assignmentRefLabel');
     const assignmentRefInput = $('#assignmentRefInput');
     if (assignmentRefInput) assignmentRefInput.placeholder = t('assignmentRefPlaceholder');
+    const assignmentPozHint = $('#assignmentPozHint');
+    if (assignmentPozHint) {
+      assignmentPozHint.textContent = state.lang === 'pl'
+        ? 'Wpisz tylko cztery cyfry — prefiks POZ zostanie dodany automatycznie.'
+        : 'Введіть лише чотири цифри — префікс POZ додасться автоматично.';
+    }
     const btnAssignmentIssue = $('#btnAssignmentIssue');
     if (btnAssignmentIssue) btnAssignmentIssue.textContent = t('assignmentIssue');
     const assignmentRegisterTitle = document.querySelector('#assignmentRegister .assignment-register__title');
     if (assignmentRegisterTitle) assignmentRegisterTitle.textContent = t('assignmentRegisterTitle');
     const assignmentPrzInput = $('#assignmentPrzInput');
     if (assignmentPrzInput) assignmentPrzInput.placeholder = t('assignmentPrzPlaceholder');
+    const assignmentPozLabel = $('#assignmentPozLabel');
+    if (assignmentPozLabel) assignmentPozLabel.textContent = t('assignmentPozLabel');
     const assignmentNameInput = $('#assignmentNameInput');
     if (assignmentNameInput) assignmentNameInput.placeholder = t('assignmentNamePlaceholder');
+    const assignmentNameLabel = $('#assignmentNameLabel');
+    if (assignmentNameLabel) assignmentNameLabel.textContent = t('assignmentNameLabel');
     const btnAssignmentSaveSorter = $('#btnAssignmentSaveSorter');
     if (btnAssignmentSaveSorter) btnAssignmentSaveSorter.textContent = t('assignmentSaveSorter');
     const assignmentResult = $('#assignmentResult');
@@ -1291,8 +1770,6 @@
     if (assignmentAddTitle) assignmentAddTitle.textContent = t('assignmentAddOrderTitle');
     const assignmentOrderLocation = $('#assignmentOrderLocation');
     if (assignmentOrderLocation) assignmentOrderLocation.placeholder = t('assignmentPkPlaceholder');
-    const assignmentOrderRecommendedPtl = $('#assignmentOrderRecommendedPtl');
-    if (assignmentOrderRecommendedPtl) assignmentOrderRecommendedPtl.placeholder = t('assignmentRecommendedPtlPlaceholder');
     const assignmentOrderQu = $('#assignmentOrderQu');
     if (assignmentOrderQu) assignmentOrderQu.placeholder = t('assignmentOrderQuPlaceholder');
     const assignmentOrderQty = $('#assignmentOrderQty');
@@ -1312,8 +1789,10 @@
     }
     const assignmentPickingTitle = $('#assignmentPickingTitle');
     if (assignmentPickingTitle) assignmentPickingTitle.textContent = t('assignmentPickingTitle');
-    const assignmentReadyTitle = $('#assignmentReadyTitle');
-    if (assignmentReadyTitle) assignmentReadyTitle.textContent = t('assignmentReadyTitle');
+    const assignmentParkedTitle = $('#assignmentParkedTitle');
+    if (assignmentParkedTitle) assignmentParkedTitle.textContent = t('assignmentParkedTitle');
+    const assignmentPickedTitle = $('#assignmentPickedTitle');
+    if (assignmentPickedTitle) assignmentPickedTitle.textContent = t('assignmentPickedTitle');
     const assignmentQueueTitle = $('#assignmentQueueTitle');
     if (assignmentQueueTitle) assignmentQueueTitle.textContent = t('assignmentQueueTitle');
     const assignmentActiveTitle = $('#assignmentActiveTitle');
@@ -1394,7 +1873,7 @@
       const btnSaveApi = $('#btnSaveAPIAuth');
       const btnTestApi = $('#btnTestAPI');
       const btnAuthCode = $('#btnAutoGetToken');
-      const authBookmarklet = $('#authBookmarklet');
+      const btnDisconnectSisu = $('#btnDisconnectSisu');
       if (title) title.textContent = t('settingsAuthTitle');
       if (desc) desc.textContent = t('settingsAuthDesc');
       if (tokenLabel) tokenLabel.textContent = t('settingsAuthTokenLabel');
@@ -1403,7 +1882,7 @@
       if (btnSaveApi) btnSaveApi.textContent = t('btnSaveAPI');
       if (btnTestApi) btnTestApi.textContent = t('btnTestAPI');
       if (btnAuthCode) btnAuthCode.textContent = t('btnAuthCode');
-      if (authBookmarklet) authBookmarklet.textContent = t('btnAuthBookmarklet');
+      if (btnDisconnectSisu) btnDisconnectSisu.textContent = t('btnAuthDisconnect');
     }
 
     // Tab History
@@ -1421,8 +1900,25 @@
     }
     const historySearch = $('#historySearch');
     if (historySearch) historySearch.placeholder = t('historySearchPlaceholder');
+    const quadrantLookupTitle = $('#quadrantLookupTitle');
+    if (quadrantLookupTitle) quadrantLookupTitle.textContent = t('quadrantCardTitle');
+    const quadrantLookupDescription = quadrantLookupTitle?.nextElementSibling;
+    if (quadrantLookupDescription) quadrantLookupDescription.textContent = t('quadrantCardDescription');
+    const btnQuadrantLookup = $('#btnQuadrantLookup');
+    if (btnQuadrantLookup) btnQuadrantLookup.textContent = t('quadrantCardOpen');
+    const quadrantLookupLabel = document.querySelector('label[for="quadrantLookupInput"]');
+    if (quadrantLookupLabel) quadrantLookupLabel.textContent = t('quadrantLookupLabel');
     const btnExportHistory = $('#btnExportHistory');
     if (btnExportHistory) btnExportHistory.textContent = t('btnExport');
+    const btnRefreshHistory = $('#btnRefreshHistory');
+    if (btnRefreshHistory) btnRefreshHistory.textContent = t('historyRefresh');
+    const btnHistoryPrev = $('#btnHistoryPrev');
+    if (btnHistoryPrev) btnHistoryPrev.textContent = t('historyPrevious');
+    const btnHistoryNext = $('#btnHistoryNext');
+    if (btnHistoryNext) btnHistoryNext.textContent = t('historyNext');
+    const historyPagination = document.querySelector('.history-pagination');
+    if (historyPagination) historyPagination.setAttribute('aria-label', t('historyPagination'));
+    updateHistoryPaginationControls();
 
     document.querySelectorAll('.history-subtab').forEach(btn => {
       const type = btn.dataset.historyFilter;
@@ -1512,7 +2008,7 @@
     if (historyAssignmentHeaders.length >= 5) {
       historyAssignmentHeaders[0].textContent = t('historyTableTime');
       historyAssignmentHeaders[1].textContent = t('historyTableEvent');
-      historyAssignmentHeaders[2].textContent = 'REF / PRZ';
+      historyAssignmentHeaders[2].textContent = 'RFID / POZ';
       historyAssignmentHeaders[3].textContent = t('historyTableAssignmentOrder');
       historyAssignmentHeaders[4].textContent = t('historyTableDetails');
     }
@@ -1556,8 +2052,6 @@
     if (modalLinkTitle) modalLinkTitle.textContent = t('modalLinkTitle');
     const modalLinkLabel = document.querySelector('#modalLink label[for="modalLinkInput"]');
     if (modalLinkLabel) modalLinkLabel.textContent = t('modalLinkInput');
-    const modalAuthLabel = document.querySelector('#modalLink label[for="modalAuthTokenInput"]');
-    if (modalAuthLabel) modalAuthLabel.textContent = t('settingsAuthTokenLabel');
     const modalFFMLabel = document.querySelector('#modalLink label[for="modalFFMCenterInput"]');
     if (modalFFMLabel) modalFFMLabel.textContent = t('settingsFFMCenterLabel');
     const modalLinkPreview = document.querySelector('#modalLink .text-sm.text-muted');
@@ -1580,6 +2074,8 @@
     if (btnActionOpenSisu) btnActionOpenSisu.textContent = t('ptlActionOpenSisu');
     const btnActionBlockQu = $('#btnActionBlockQu');
     if (btnActionBlockQu) btnActionBlockQu.textContent = t('ptlActionBlockQu');
+    const btnActionQueueQu = $('#btnActionQueueQu');
+    if (btnActionQueueQu) btnActionQueueQu.textContent = t('ptlActionQueueQu');
     const btnCancelPtlAction = $('#btnCancelPtlAction');
     if (btnCancelPtlAction) btnCancelPtlAction.textContent = t('btnCancel');
 
@@ -1589,14 +2085,19 @@
     renderRunnerTasks();
     renderAssignment();
     refreshAssignmentResultLanguage();
-    renderHistory();
-    initServerBanner();
+    if (isHistoryTabActive()) renderHistory();
+    if (state.quadrantCardData) renderQuadrantCard(state.quadrantCardData, { focus: false });
+    initServerConnectionSettings();
 
     // Init Barcode Modal
     if ($('#btnCloseBarcode') && !$('#btnCloseBarcode').dataset.bound) {
       $('#btnCloseBarcode').dataset.bound = 'true';
-      $('#btnCloseBarcode').addEventListener('click', () => {
-        $('#modalBarcode').classList.remove('open');
+      $('#btnCloseBarcode').addEventListener('click', closeBarcodeModal);
+      $('#modalBarcode').addEventListener('click', event => {
+        if (event.target === $('#modalBarcode')) closeBarcodeModal();
+      });
+      $('#modalBarcode').addEventListener('keydown', event => {
+        if (event.key === 'Escape') closeBarcodeModal();
       });
     }
 
@@ -1620,6 +2121,30 @@
           $('#modalAdd').classList.add('open');
         }
       });
+      $('#btnActionQueueQu')?.addEventListener('click', async event => {
+        const ptl = window.selectedActionPtl;
+        if (!ptl) return;
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          const result = await assignmentApi(`/api/assignment/ptl/${encodeURIComponent(ptl)}/queue`, {
+            method: 'POST',
+            body: '{}',
+          });
+          if (result.assignment) {
+            state.assignment = normalizeAssignmentStateClient(result.assignment);
+            saveAssignmentLocal();
+            renderAssignment();
+          }
+          $('#modalPtlAction').classList.remove('open');
+          window.selectedActionPtl = null;
+          showToast(t('assignmentQueueAdd'), 'success');
+        } catch (error) {
+          showToast(error.message, 'error');
+        } finally {
+          button.disabled = false;
+        }
+      });
     }
 
     // Init Dashboard controls
@@ -1631,9 +2156,25 @@
   }
 
   let autoRefreshTimerId = null;
+  let parkingAutoRefreshTimerId = null;
   let dashboardRefreshInFlight = false;
   let dashboardCheckProgress = {};
   let dashboardRefreshState = null;
+  let appReady = false;
+  let dashboardRefreshRequestRunning = false;
+  let dashboardRefreshRequestPromise = null;
+  let dashboardRefreshRequested = false;
+  let dashboardRefreshRequestedReason = null;
+  let parkingRefreshRequestRunning = false;
+  let parkingRefreshRequested = false;
+  let parkingRefreshRequestedReason = null;
+  let quadrantCardRequestVersion = 0;
+  const dashboardRefreshMeta = {
+    lastAttemptAt: null,
+    lastSuccessAt: null,
+    outcome: 'idle',
+    reason: null,
+  };
 
   // ============================================
   // Server Mode Detection & API Sync
@@ -1650,6 +2191,24 @@
     return response.json();
   }
 
+  async function requestLocalServerSession() {
+    const response = await nativeFetch('/api/auth/local-session', {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { 'X-QuLISTA-Local-Session': '1' },
+    });
+    if (!response.ok) return false;
+
+    const payload = await response.json();
+    const accessToken = typeof payload.accessToken === 'string' ? payload.accessToken : '';
+    if (payload.lifetime !== 'server' || !/^[A-Za-z0-9_-]{32,}$/.test(accessToken)) {
+      return false;
+    }
+    setServerAccessKey(accessToken);
+    return true;
+  }
+
   async function ensureServerAccess() {
     let accessStatus;
     try {
@@ -1659,6 +2218,20 @@
       return false;
     }
     if (!accessStatus.required || accessStatus.authenticated) return true;
+
+    if (accessStatus.localSessionAvailable) {
+      try {
+        const issued = await requestLocalServerSession();
+        if (issued) {
+          accessStatus = await fetchServerAccessStatus();
+          if (accessStatus.authenticated) return true;
+          setServerAccessKey('');
+        }
+      } catch (err) {
+        setServerAccessKey('');
+        console.warn('[ACCESS] Local session unavailable:', err.message);
+      }
+    }
 
     const modal = $('#modalNetworkAccess');
     const form = $('#formNetworkAccess');
@@ -1755,12 +2328,32 @@
     return response.json();
   }
 
+  function acceptServerRuntime(runtimeId) {
+    const normalized = String(runtimeId || '').trim();
+    if (!normalized) return false;
+    const changed = Boolean(state.serverRuntimeId && state.serverRuntimeId !== normalized);
+    if (changed) {
+      state.dashboardData = {};
+      state.parking = { current: [], events: [], snapshots: [], latestLiveSnapshot: null, stats: {} };
+      dashboardRefreshMeta.lastAttemptAt = null;
+      dashboardRefreshMeta.lastSuccessAt = null;
+      dashboardRefreshMeta.outcome = 'idle';
+      dashboardRefreshMeta.reason = null;
+      clearQuadrantCardDisplay(t('quadrantCardRuntimeChanged'));
+      renderDashboard();
+      renderAssignment();
+      clientLog('info', 'server_runtime_changed_current_cleared');
+    }
+    state.serverRuntimeId = normalized;
+    return changed;
+  }
+
   /** Load all shared data from server */
   async function loadFromServer() {
     try {
-      const [blocked, dashboard, ptlList, runnerTasks, assignment] = await Promise.all([
+      const [blocked, dashboardState, ptlList, runnerTasks, assignment] = await Promise.all([
         fetch('/api/blocked', { cache: 'no-store' }).then(r => r.json()),
-        fetch('/api/dashboard', { cache: 'no-store' }).then(r => r.json()),
+        fetch('/api/dashboard/state', { cache: 'no-store' }).then(r => r.json()),
         fetch('/api/ptl-list', { cache: 'no-store' }).then(r => r.json()),
         fetch('/api/runner-tasks?limit=2000', { cache: 'no-store' }).then(r => r.json()),
         fetch('/api/assignment', { cache: 'no-store' }).then(r => r.json()),
@@ -1769,27 +2362,22 @@
       // --- Blocked ---
       if (Array.isArray(blocked)) {
         state.blocked = normalizeBlockedEntriesClient(blocked);
-        localStorage.setItem(STORAGE.BLOCKED, JSON.stringify(state.blocked));
       }
 
       // --- Dashboard ---
-      if (dashboard && typeof dashboard === 'object') {
+      if (dashboardState && typeof dashboardState === 'object') {
+        acceptServerRuntime(dashboardState.runtimeId);
+        const dashboard = dashboardState.current && typeof dashboardState.current === 'object'
+          ? dashboardState.current
+          : {};
         const serverStaleDashboardReason = getStaleDashboardReason(dashboard);
-        const localStaleDashboardReason = getStaleDashboardReason(state.dashboardData);
 
         if (serverStaleDashboardReason) {
           console.warn('[SYNC] Server dashboard contains only stale errors; clearing it:', serverStaleDashboardReason);
           clearDashboardData('server_' + serverStaleDashboardReason);
-          syncToServer(STORAGE.DASHBOARD_DATA, {});
-        } else if (Object.keys(dashboard).length > 0) {
+        } else {
           state.dashboardData = dashboard;
-          localStorage.setItem(STORAGE.DASHBOARD_DATA, JSON.stringify(dashboard));
-        } else if (localStaleDashboardReason) {
-          console.warn('[SYNC] Local dashboard contains only stale errors; clearing it:', localStaleDashboardReason);
-          clearDashboardData('local_' + localStaleDashboardReason);
-        } else if (Object.keys(state.dashboardData).length > 0) {
-          console.log('[SYNC] Сервер порожній (dashboard) — відправляємо локальні дані на сервер');
-          syncToServer(STORAGE.DASHBOARD_DATA, state.dashboardData);
+          safeRemoveLocalStorage(STORAGE.DASHBOARD_DATA);
         }
       }
 
@@ -1797,7 +2385,6 @@
       if (Array.isArray(ptlList)) {
         if (ptlList.length > 0) {
           state.ptlList = ptlList;
-          localStorage.setItem(STORAGE.PTL_LIST, JSON.stringify(ptlList));
         } else if (state.ptlList.length > 0) {
           console.log('[SYNC] Сервер порожній (ptlList) — відправляємо локальні дані на сервер');
           syncToServer(STORAGE.PTL_LIST, state.ptlList);
@@ -1805,13 +2392,11 @@
       }
 
       if (Array.isArray(runnerTasks)) {
-        state.runnerTasks = runnerTasks;
-        localStorage.setItem(STORAGE.RUNNER_TASKS, JSON.stringify(runnerTasks));
+        state.runnerTasks = filterPendingRunnerCompletions(runnerTasks);
       }
 
       if (assignment && typeof assignment === 'object') {
         state.assignment = normalizeAssignmentStateClient(assignment);
-        localStorage.setItem(STORAGE.ASSIGNMENT, JSON.stringify(state.assignment));
       }
 
       reconcileBlockedReadinessClient({ persist: true, notify: false });
@@ -1834,14 +2419,24 @@
         const normalizedBlocked = normalizeBlockedEntriesClient(blocked);
         if (Array.isArray(blocked) && JSON.stringify(normalizedBlocked) !== JSON.stringify(state.blocked)) {
           state.blocked = normalizedBlocked;
-          localStorage.setItem(STORAGE.BLOCKED, JSON.stringify(state.blocked));
           renderBlockedTable();
           console.log('[SYNC] Blocked list updated from server');
         }
+        const dashboardState = await fetch('/api/dashboard/state', { cache: 'no-store' }).then(r => r.json());
+        if (dashboardState && typeof dashboardState === 'object') {
+          acceptServerRuntime(dashboardState.runtimeId);
+          const currentDashboard = dashboardState.current && typeof dashboardState.current === 'object'
+            ? dashboardState.current
+            : {};
+          if (JSON.stringify(currentDashboard) !== JSON.stringify(state.dashboardData)) {
+            state.dashboardData = currentDashboard;
+            renderDashboard();
+          }
+        }
         const runnerTasks = await fetch('/api/runner-tasks?limit=2000', { cache: 'no-store' }).then(r => r.json());
-        if (Array.isArray(runnerTasks) && JSON.stringify(runnerTasks) !== JSON.stringify(state.runnerTasks)) {
-          state.runnerTasks = runnerTasks;
-          localStorage.setItem(STORAGE.RUNNER_TASKS, JSON.stringify(runnerTasks));
+        const visibleRunnerTasks = filterPendingRunnerCompletions(runnerTasks);
+        if (Array.isArray(runnerTasks) && JSON.stringify(visibleRunnerTasks) !== JSON.stringify(state.runnerTasks)) {
+          state.runnerTasks = visibleRunnerTasks;
           renderRunnerTasks();
           console.log('[SYNC] Runner tasks updated from server');
         }
@@ -1850,11 +2445,21 @@
           const normalizedAssignment = normalizeAssignmentStateClient(assignment);
           if (JSON.stringify(normalizedAssignment) !== JSON.stringify(state.assignment)) {
             state.assignment = normalizedAssignment;
-            localStorage.setItem(STORAGE.ASSIGNMENT, JSON.stringify(state.assignment));
             const blockedResult = reconcileBlockedReadinessClient({ persist: true, notify: true });
             if (blockedResult.changed) renderBlockedTable();
             renderAssignment();
             console.log('[SYNC] Assignment data updated from server');
+          }
+        }
+        const parking = await fetch('/api/parking/state?events=1&snapshots=5', { cache: 'no-store' }).then(r => r.json());
+        if (parking && typeof parking === 'object') {
+          acceptServerRuntime(parking.runtimeId);
+          const normalizedParking = normalizeParkingStateClient(parking);
+          const before = JSON.stringify({ current: state.parking.current, latest: state.parking.latestLiveSnapshot });
+          const after = JSON.stringify({ current: normalizedParking.current, latest: normalizedParking.latestLiveSnapshot });
+          if (before !== after) {
+            state.parking = normalizedParking;
+            renderAssignment();
           }
         }
       } catch (err) { /* silent — server might be temporarily unavailable */ }
@@ -1865,17 +2470,14 @@
   // History Logging
   // ============================================
   function storeBlockedHistoryRecord(record, { pushToServer = true } = {}) {
+    if (isServerMode()) {
+      if (pushToServer) postHistoryRecord('/api/history/blocked', record, 'blocked');
+      return;
+    }
     const history = loadJSON('qulista_history_blocked', []);
     if (!history.some(item => item.id === record.id)) history.push(record);
-    if (history.length > 2000) history.splice(0, history.length - 2000);
-    localStorage.setItem('qulista_history_blocked', JSON.stringify(history));
-    if (pushToServer && isServerMode()) {
-      fetch('/api/history/blocked', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record),
-      }).catch(err => console.warn('[HISTORY] blocked push error:', err.message));
-    }
+    if (history.length > 500) history.splice(0, history.length - 500);
+    safeSetLocalJSON('qulista_history_blocked', history);
   }
 
   /** Log a blocked quadrant action to history */
@@ -1926,19 +2528,14 @@
       users: data?.users || extra?.previousUsers || [],
       ...(extra || {}),
     };
-    // Save locally
+    if (isServerMode()) {
+      postHistoryRecord('/api/history/ptl', record, 'ptl');
+      return;
+    }
     const history = loadJSON('qulista_history_ptl', []);
     history.push(record);
-    if (history.length > 2000) history.splice(0, history.length - 2000);
-    localStorage.setItem('qulista_history_ptl', JSON.stringify(history));
-    // Push to server
-    if (isServerMode()) {
-      fetch('/api/history/ptl', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record),
-      }).catch(err => console.warn('[HISTORY] ptl push error:', err.message));
-    }
+    if (history.length > 500) history.splice(0, history.length - 500);
+    safeSetLocalJSON('qulista_history_ptl', history);
   }
 
   /** Detect PTL changes between old and new dashboard data */
@@ -2057,7 +2654,7 @@
       packingDateStatus: null,
       containerStatusCounts: null,
       parkingCode: null,
-      lastActivity: previous?.lastActivity || null,
+      lastActivity: null,
       fetchedAt: now,
       apiHttpStatus: statusInfo ? 200 : null,
       apiMessage: 'PTL not present in Show Stations active list',
@@ -2120,22 +2717,35 @@
     };
   }
 
-  function logPTLCheckHistory(record) {
-    const history = loadJSON('qulista_history_checks', []);
-    history.push(record);
-    if (history.length > 5000) history.splice(0, history.length - 5000);
-    localStorage.setItem('qulista_history_checks', JSON.stringify(history));
-
+  function logPTLCheckHistory(record, serverBatch = null) {
+    const changed = record?.changedFields && Object.keys(record.changedFields).length > 0;
+    const firstActiveObservation = !record?.previous
+      && record?.current
+      && ['active', 'idle'].includes(record.current.status);
+    if (!record?.error && record?.result !== 'error' && !changed && !firstActiveObservation) return;
     if (isServerMode()) {
-      fetch('/api/history/checks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record),
-      }).catch(err => {
-        console.warn('[HISTORY] check push error:', err.message);
-        clientLog('error', 'history_check_push_failed', { ptl: record.ptl, message: err.message });
-      });
+      if (Array.isArray(serverBatch)) {
+        serverBatch.push(record);
+        return;
+      }
+      postHistoryRecord('/api/history/checks', record, 'check', { ptl: record.ptl });
+      return;
     }
+    const history = loadJSON('qulista_history_checks', []);
+    history.push({
+      id: record.id,
+      timestamp: record.timestamp,
+      refreshRunId: record.refreshRunId,
+      ptl: record.ptl,
+      qu: record.qu,
+      result: record.result,
+      status: record.status,
+      httpStatus: record.httpStatus,
+      durationMs: record.durationMs,
+      error: record.error,
+    });
+    if (history.length > 500) history.splice(0, history.length - 500);
+    safeSetLocalJSON('qulista_history_checks', history);
   }
 
   function stableRunnerTaskSourceKey(ptl, previous) {
@@ -2209,13 +2819,13 @@
     );
     if (existingIndex >= 0) {
       state.runnerTasks[existingIndex] = { ...state.runnerTasks[existingIndex], ...task };
-      localStorage.setItem(STORAGE.RUNNER_TASKS, JSON.stringify(state.runnerTasks));
+      if (!isServerMode()) safeSetLocalJSON(STORAGE.RUNNER_TASKS, state.runnerTasks);
       renderRunnerTasks();
       return false;
     }
 
     state.runnerTasks.unshift(task);
-    localStorage.setItem(STORAGE.RUNNER_TASKS, JSON.stringify(state.runnerTasks));
+    if (!isServerMode()) safeSetLocalJSON(STORAGE.RUNNER_TASKS, state.runnerTasks);
     renderRunnerTasks();
     if (announce) showToast(`${t('runnerTaskCreatedToast')}: ${task.ptl}`, 'success');
     return true;
@@ -2257,6 +2867,7 @@
   }
 
   function logLocalSessionHistory(task, event) {
+    if (isServerMode()) return;
     const record = makeLocalSessionRecordFromTask(task, event);
     const history = loadJSON('qulista_history_sessions', []);
     const duplicate = history.some(item =>
@@ -2267,8 +2878,8 @@
     );
     if (!duplicate) {
       history.push(record);
-      if (history.length > 5000) history.splice(0, history.length - 5000);
-      localStorage.setItem('qulista_history_sessions', JSON.stringify(history));
+      if (history.length > 500) history.splice(0, history.length - 500);
+      safeSetLocalJSON('qulista_history_sessions', history);
     }
   }
 
@@ -2319,10 +2930,202 @@
     }
   }
 
+  function safeSetLocalStorage(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch (error) {
+      clientLog('error', 'local_storage_write_failed', {
+        key,
+        errorName: error?.name || null,
+        message: error?.message || String(error),
+        valueChars: String(value || '').length,
+      });
+      return false;
+    }
+  }
+
+  function safeSetLocalJSON(key, value) {
+    try {
+      return safeSetLocalStorage(key, JSON.stringify(value));
+    } catch (error) {
+      clientLog('error', 'local_storage_serialize_failed', {
+        key,
+        errorName: error?.name || null,
+        message: error?.message || String(error),
+      });
+      return false;
+    }
+  }
+
+  function safeRemoveLocalStorage(key) {
+    try {
+      localStorage.removeItem(key);
+      return true;
+    } catch (error) {
+      clientLog('error', 'local_storage_remove_failed', {
+        key,
+        errorName: error?.name || null,
+      });
+      return false;
+    }
+  }
+
+  function postHistoryRecord(endpoint, record, kind, extra = {}) {
+    try {
+      fetchJSONOrThrow(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      }).then(() => {
+        invalidateHistoryCache();
+      }).catch(error => {
+        clientLog('error', 'history_server_write_failed', {
+          kind,
+          message: error.message,
+          ...extra,
+        });
+      });
+    } catch (error) {
+      clientLog('error', 'history_server_write_failed', {
+        kind,
+        message: error.message,
+        ...extra,
+      });
+    }
+  }
+
+  async function postHistoryBatchAwaited(endpoint, records, kind, extra = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    try {
+      await fetchJSONOrThrow(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(records),
+        signal: controller.signal,
+      });
+      invalidateHistoryCache();
+      return true;
+    } catch (error) {
+      clientLog('error', 'history_server_write_failed', {
+        kind,
+        message: error.message,
+        ...extra,
+      });
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  function schedulePendingCheckHistoryRetry() {
+    if (!isServerMode() || !pendingCheckHistoryRecords.length || pendingCheckHistoryRetryTimer) return;
+    pendingCheckHistoryRetryTimer = setTimeout(() => {
+      pendingCheckHistoryRetryTimer = null;
+      void flushPendingCheckHistoryRecords({ retry: true });
+    }, CHECK_HISTORY_RETRY_DELAY_MS);
+  }
+
+  async function flushPendingCheckHistoryRecords(extra = {}) {
+    if (!isServerMode() || !pendingCheckHistoryRecords.length) return true;
+    if (pendingCheckHistoryFlushPromise) return pendingCheckHistoryFlushPromise;
+
+    const run = (async () => {
+      while (pendingCheckHistoryRecords.length) {
+        const records = pendingCheckHistoryRecords.splice(0, CHECK_HISTORY_BATCH_SIZE);
+        const stored = await postHistoryBatchAwaited('/api/history/checks', records, 'check_batch', {
+          count: records.length,
+          refreshRunId: extra.refreshRunId || records[0]?.refreshRunId || null,
+          retry: Boolean(extra.retry),
+        });
+        if (!stored) {
+          pendingCheckHistoryRecords.unshift(...records);
+          schedulePendingCheckHistoryRetry();
+          return false;
+        }
+      }
+      if (pendingCheckHistoryRetryTimer) {
+        clearTimeout(pendingCheckHistoryRetryTimer);
+        pendingCheckHistoryRetryTimer = null;
+      }
+      return true;
+    })().finally(() => {
+      if (pendingCheckHistoryFlushPromise === run) pendingCheckHistoryFlushPromise = null;
+    });
+
+    pendingCheckHistoryFlushPromise = run;
+    return run;
+  }
+
+  async function migrateLegacyBrowserHistory() {
+    if (!isServerMode()) return;
+    const migrations = [
+      ['qulista_history_blocked', '/api/history/blocked'],
+      ['qulista_history_ptl', '/api/history/ptl'],
+      ['qulista_history_checks', '/api/history/checks'],
+      ['qulista_history_sessions', '/api/history/sessions'],
+      ['qulista_history_notes', '/api/history/notes'],
+    ];
+    const batchSize = 100;
+
+    for (const [key, endpoint] of migrations) {
+      const records = loadJSON(key, []);
+      if (!Array.isArray(records) || records.length === 0) {
+        safeRemoveLocalStorage(key);
+        continue;
+      }
+      try {
+        for (let index = 0; index < records.length; index += batchSize) {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 10_000);
+          try {
+            await fetchJSONOrThrow(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(records.slice(index, index + batchSize)),
+              signal: controller.signal,
+            });
+          } finally {
+            clearTimeout(timeout);
+          }
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
+        safeRemoveLocalStorage(key);
+        clientLog('info', 'browser_history_sqlite_migrated', {
+          key,
+          count: records.length,
+        });
+      } catch (error) {
+        clientLog('error', 'browser_history_sqlite_migration_failed', {
+          key,
+          count: records.length,
+          message: error.message,
+        });
+      }
+    }
+  }
+
+  function scheduleLegacyBrowserHistoryMigration() {
+    const run = () => {
+      migrateLegacyBrowserHistory().catch(error => {
+        clientLog('error', 'browser_history_sqlite_migration_failed', {
+          key: 'all',
+          count: null,
+          message: error.message,
+        });
+      });
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(run, { timeout: 2000 });
+    } else {
+      setTimeout(run, 250);
+    }
+  }
+
   function saveJSON(key, value) {
-    localStorage.setItem(key, JSON.stringify(value));
-    // In server mode, also push to shared storage
     if (isServerMode()) syncToServer(key, value);
+    else safeSetLocalJSON(key, value);
   }
 
   function $(selector) {
@@ -2438,34 +3241,40 @@
     return tpl.replace(/\{PTL\}/gi, ptlNumber);
   }
 
-  function buildPTLStatusURL() {
-    return state.ptlStatusApi || DEFAULT_PTL_STATUS_API;
+  function normalizePTLStatusApi(value) {
+    const url = String(value || '').trim();
+    if (!url || url === LEGACY_PTL_STATUS_API) return DEFAULT_PTL_STATUS_API;
+    return url;
   }
 
-  function buildSisuProxyHeaders() {
+  function buildPTLStatusURL() {
+    return normalizePTLStatusApi(state.ptlStatusApi);
+  }
+
+  function buildSisuProxyHeaders(authToken = state.authToken, ffmCenter = state.ffmCenter) {
     const headers = {};
-    if (state.authToken) {
-      const token = state.authToken.trim();
+    if (authToken) {
+      const token = String(authToken).trim();
       headers['x-forward-auth'] = token.startsWith('Bearer ') ? token : 'Bearer ' + token;
     }
-    if (state.ffmCenter) {
-      headers['x-forward-ffmcentercode'] = state.ffmCenter.trim();
+    if (ffmCenter) {
+      headers['x-forward-ffmcentercode'] = String(ffmCenter).trim();
     }
     return headers;
   }
 
-  function buildSisuDirectFetchOptions() {
+  function buildSisuDirectFetchOptions(authToken = state.authToken, ffmCenter = state.ffmCenter) {
     const options = {
       credentials: 'include',
       mode: 'cors',
     };
     const headers = {};
-    if (state.authToken) {
-      const token = state.authToken.trim();
+    if (authToken) {
+      const token = String(authToken).trim();
       headers.Authorization = token.startsWith('Bearer ') ? token : 'Bearer ' + token;
     }
-    if (state.ffmCenter) {
-      headers.ffmcentercode = state.ffmCenter.trim();
+    if (ffmCenter) {
+      headers.ffmcentercode = String(ffmCenter).trim();
     }
     if (Object.keys(headers).length) options.headers = headers;
     return options;
@@ -2507,7 +3316,95 @@
     return /FINAL|FINISH|COMPLETE|SORTED|PENDING|WAIT|EMPTY|FREE|CLOSED|CANCEL/.test(text);
   }
 
+  function parseStationsStatusContract(payload) {
+    if (!payload || typeof payload !== 'object' || !payload.content || typeof payload.content !== 'object') {
+      return null;
+    }
+
+    const categoryConfig = [
+      ['createdPtls', true, false],
+      ['sortingPtls', true, false],
+      ['sortedPtls', false, true],
+    ];
+    const hasContractFields = categoryConfig.some(([key]) => Object.prototype.hasOwnProperty.call(payload.content, key));
+    if (!hasContractFields) return null;
+
+    const arraysValid = categoryConfig.every(([key]) => Array.isArray(payload.content[key]));
+    const rawCount = arraysValid
+      ? categoryConfig.reduce((count, [key]) => count + payload.content[key].length, 0)
+      : 0;
+    const paginationComplete = Number(payload.page) === 0
+      && Number(payload.totalPages) === 1
+      && Number(payload.totalElements) === rawCount;
+    const candidates = new Map();
+    let invalidPtlCount = 0;
+
+    if (arraysValid) {
+      categoryConfig.forEach(([category, active, inactive]) => {
+        payload.content[category].forEach(item => {
+          const ptl = normalizeShowStationPTL(item?.parkingId);
+          if (!ptl) {
+            invalidPtlCount++;
+            return;
+          }
+          const existing = candidates.get(ptl) || {
+            ptl,
+            statuses: [],
+            paths: [],
+            categories: [],
+            active: false,
+            inactive: false,
+            quadrantCode: null,
+          };
+          const statusValues = [category, item?.sortingStationStatus, item?.sortingOperationStatus]
+            .map(normalizeStatusText)
+            .filter(Boolean);
+          statusValues.forEach(status => {
+            if (!existing.statuses.includes(status)) existing.statuses.push(status);
+          });
+          if (!existing.categories.includes(category)) existing.categories.push(category);
+          existing.paths.push(`content.${category}.parkingId`);
+          existing.active = existing.active || active;
+          existing.inactive = existing.inactive || inactive;
+          existing.quadrantCode = existing.quadrantCode || String(item?.quadrantCode || '') || null;
+          candidates.set(ptl, existing);
+        });
+      });
+    }
+
+    const candidateList = Array.from(candidates.values()).sort((a, b) => a.ptl.localeCompare(b.ptl));
+    const activeCandidates = candidateList.filter(item => item.active);
+    const categoryCounts = Object.fromEntries(
+      categoryConfig.map(([key]) => [key, Array.isArray(payload.content[key]) ? payload.content[key].length : null])
+    );
+
+    return {
+      ptls: activeCandidates.map(item => item.ptl),
+      candidates: candidateList,
+      statusCounts: {
+        active: activeCandidates.length,
+        inactive: candidateList.filter(item => !item.active && item.inactive).length,
+        invalid: invalidPtlCount,
+        ...categoryCounts,
+      },
+      usedUnknownStatusFallback: false,
+      contract: 'stations_status_v1',
+      complete: arraysValid && paginationComplete && invalidPtlCount === 0,
+      contractInfo: {
+        page: Number(payload.page),
+        totalPages: Number(payload.totalPages),
+        totalElements: Number(payload.totalElements),
+        rawCount,
+        invalidPtlCount,
+        arraysValid,
+      },
+    };
+  }
+
   function parseShowStationsPTLs(payload) {
+    const contractResult = parseStationsStatusContract(payload);
+    if (contractResult) return contractResult;
+
     const ptlFields = [
       'sortingStation',
       'sortingStationName',
@@ -2606,15 +3503,36 @@
     };
   }
 
-  async function fetchShowStationsStatusIndex() {
+  async function fetchShowStationsStatusIndex(context = {}) {
     const url = buildPTLStatusURL();
+    const ffmCenterCode = String(context.ffmCenterCode || state.ffmCenter || '').trim().toUpperCase();
+    const authToken = context.authToken || state.authToken;
     let response;
     if (isServerMode()) {
-      response = await fetch('/proxy?url=' + encodeURIComponent(url), {
-        headers: buildSisuProxyHeaders(),
+      response = await fetch('/api/sisu/stations/status', {
+        method: 'POST',
+        headers: {
+          ...buildSisuProxyHeaders(authToken, ffmCenterCode),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          url,
+          ffmCenterCode,
+        }),
       });
     } else {
-      response = await fetch(url, buildSisuDirectFetchOptions());
+      const options = buildSisuDirectFetchOptions(authToken, ffmCenterCode);
+      response = await fetch(url, {
+        ...options,
+        method: 'POST',
+        headers: {
+          ...(options.headers || {}),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ffmCenterCode,
+        }),
+      });
     }
 
     const bodyText = await response.text();
@@ -2635,6 +3553,11 @@
     }
 
     const parsed = parseShowStationsPTLs(payload);
+    if (parsed.contract && !parsed.complete) {
+      const err = new Error('Show Stations status response is incomplete');
+      err.details = parsed.contractInfo;
+      throw err;
+    }
     return {
       ...parsed,
       url,
@@ -2673,6 +3596,8 @@
     }
     const toast = document.createElement('div');
     toast.className = `toast toast--${type}`;
+    toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+    toast.setAttribute('aria-live', type === 'error' ? 'assertive' : 'polite');
     toast.textContent = message;
     container.appendChild(toast);
     setTimeout(() => toast.remove(), 3000);
@@ -2723,6 +3648,8 @@
       }
       clientLog('info', 'tab_activated', { tabId });
 
+      if (tabId === 'history') setTimeout(() => renderHistory(), 0);
+
       updateTabIndicator(btn);
       btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
       if (focus) btn.focus();
@@ -2772,13 +3699,13 @@
     const result = BLOCKED_STATUS.reconcileBlockedEntries(
       state.blocked,
       state.dashboardData,
-      state.assignment,
+      { orders: Array.isArray(state.parking?.current) ? state.parking.current : [] },
     );
     if (!result.changed) return result;
 
     state.blocked = result.entries;
     if (persist) saveJSON(STORAGE.BLOCKED, state.blocked);
-    else localStorage.setItem(STORAGE.BLOCKED, JSON.stringify(state.blocked));
+    else if (!isServerMode()) safeSetLocalJSON(STORAGE.BLOCKED, state.blocked);
     result.transitions.forEach(transition => {
       clientLog('info', 'blocked_ready_for_resort', transition);
     });
@@ -2814,8 +3741,8 @@
     if (!result.changed) return result;
 
     state.blocked = result.entries;
-    localStorage.setItem(STORAGE.BLOCKED, JSON.stringify(state.blocked));
     if (isServerMode()) syncToServer(STORAGE.BLOCKED, state.blocked);
+    else safeSetLocalJSON(STORAGE.BLOCKED, state.blocked);
     result.closed.forEach(closure => {
       logBlockedHistory(closure.entry, 'auto_closed', {
         closureReason: closure.reason,
@@ -2839,7 +3766,7 @@
   function applyServerDashboardRefreshResult(result) {
     if (Array.isArray(result?.blocked)) {
       state.blocked = normalizeBlockedEntriesClient(result.blocked);
-      localStorage.setItem(STORAGE.BLOCKED, JSON.stringify(state.blocked));
+      if (!isServerMode()) safeSetLocalJSON(STORAGE.BLOCKED, state.blocked);
     }
     const records = Array.isArray(result?.closedHistory) ? result.closedHistory : [];
     records.forEach(record => {
@@ -2853,6 +3780,13 @@
         refreshRunId: record.refreshRunId || null,
       });
     });
+    const createdRunnerTasks = Array.isArray(result?.createdRunnerTasks) ? result.createdRunnerTasks : [];
+    createdRunnerTasks.forEach(task => upsertRunnerTaskLocal(task, true));
+    if (result?.assignment) {
+      state.assignment = normalizeAssignmentStateClient(result.assignment);
+      saveAssignmentLocal();
+      renderAssignment();
+    }
     return records.length;
   }
 
@@ -2892,6 +3826,195 @@
     </div>`;
   }
 
+  function getMissingSkuPanel(entryId) {
+    const key = String(entryId || '');
+    if (!missingSkuPanels.has(key)) {
+      missingSkuPanels.set(key, { expanded: false, loading: false, data: null, error: '' });
+    }
+    return missingSkuPanels.get(key);
+  }
+
+  function renderMissingSkuPanel(entry, panel) {
+    if (panel.loading) {
+      return `<div class="blocked-missing-panel__status" role="status" aria-live="polite">
+        <span class="blocked-missing-panel__spinner" aria-hidden="true"></span>
+        ${escapeHtml(t('blockedMissingSkuLoading'))}
+      </div>`;
+    }
+    if (panel.error) {
+      return `<div class="blocked-missing-panel__error" role="alert">
+        <span>${escapeHtml(panel.error)}</span>
+        <button type="button" class="btn btn--secondary btn--sm btn-missing-sku-retry" data-id="${escapeHtml(entry.id)}">${escapeHtml(t('blockedMissingSkuRetry'))}</button>
+      </div>`;
+    }
+    const report = panel.data;
+    const walls = Array.isArray(report?.walls) ? report.walls : [];
+    if (!walls.length) {
+      return `<div class="blocked-missing-panel__status" role="status">${escapeHtml(t('blockedMissingSkuEmpty'))}</div>`;
+    }
+    const summary = report.summary || {};
+    const summaryItems = [
+      [summary.wallsWithIncidences, t('blockedMissingSkuWalls')],
+      [summary.ordersWithIncidences, t('blockedMissingSkuOrders')],
+      [summary.uniqueSkus, t('blockedMissingSkuUnique')],
+      [summary.missingUnits, t('blockedMissingSkuUnits')],
+    ];
+    const wallHtml = walls.map(wall => {
+      const wallCode = String(wall?.code || '');
+      const items = Array.isArray(wall?.items) ? wall.items : [];
+      return `<section class="blocked-missing-wall" aria-labelledby="missing-wall-${escapeHtml(entry.id)}-${escapeHtml(wallCode)}">
+        <div class="blocked-missing-wall__header">
+          <div>
+            <span class="blocked-missing-wall__label">${escapeHtml(t('blockedMissingSkuWall'))}</span>
+            <strong class="blocked-missing-wall__code font-mono" id="missing-wall-${escapeHtml(entry.id)}-${escapeHtml(wallCode)}">${escapeHtml(wallCode)}</strong>
+            <span class="blocked-missing-wall__count">${escapeHtml(String(wall.missingUnits ?? 0))} ${escapeHtml(t('blockedMissingSkuMissing').toLowerCase())}</span>
+          </div>
+          <button type="button" class="btn btn--secondary btn--sm btn-wall-barcode" data-wall-code="${escapeHtml(wallCode)}">🎫 ${escapeHtml(t('blockedMissingSkuWallBarcode'))}</button>
+        </div>
+        <div class="blocked-missing-table-wrap">
+          <table class="blocked-missing-table">
+            <thead><tr>
+              <th>${escapeHtml(t('blockedMissingSkuCell'))}</th>
+              <th>${escapeHtml(t('blockedMissingSkuOrder'))}</th>
+              <th>SKU</th>
+              <th>${escapeHtml(t('blockedMissingSkuExpected'))}</th>
+              <th>${escapeHtml(t('blockedMissingSkuScanned'))}</th>
+              <th>${escapeHtml(t('blockedMissingSkuMissing'))}</th>
+            </tr></thead>
+            <tbody>${items.map(item => `<tr>
+              <td class="font-mono">${escapeHtml(String(item?.cellPosition || '—'))}</td>
+              <td class="font-mono">${escapeHtml(String(item?.orderId || '—'))}</td>
+              <td class="font-mono blocked-missing-table__sku">${escapeHtml(String(item?.sku || '—'))}</td>
+              <td>${escapeHtml(String(item?.expectedQuantity ?? '—'))}</td>
+              <td>${escapeHtml(String(item?.scannedQuantity ?? '—'))}</td>
+              <td><strong class="blocked-missing-table__missing">${escapeHtml(String(item?.missingQuantity ?? '—'))}</strong></td>
+            </tr>`).join('')}</tbody>
+          </table>
+        </div>
+      </section>`;
+    }).join('');
+    return `<div class="blocked-missing-panel__summary">
+      ${summaryItems.map(([value, label]) => `<div class="blocked-missing-stat"><strong>${escapeHtml(String(value ?? 0))}</strong><span>${escapeHtml(label)}</span></div>`).join('')}
+    </div>${wallHtml}`;
+  }
+
+  async function loadMissingSkuPanel(entry) {
+    const panel = getMissingSkuPanel(entry.id);
+    panel.expanded = true;
+    panel.loading = true;
+    panel.error = '';
+    renderBlockedTable();
+
+    if (!isServerMode()) {
+      panel.loading = false;
+      panel.error = t('blockedMissingSkuServerOnly');
+      renderBlockedTable();
+      return;
+    }
+    const authBlock = getAuthTokenBlock(DASHBOARD_MIN_TOKEN_TTL_SEC);
+    if (authBlock.blocked) {
+      panel.loading = false;
+      panel.error = authBlock.status;
+      showToast(authBlock.toast, 'error');
+      renderBlockedTable();
+      return;
+    }
+
+    try {
+      const response = await fetch('/api/sisu/missing-skus', {
+        method: 'POST',
+        headers: {
+          ...buildSisuProxyHeaders(state.authToken, state.ffmCenter),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          blockedId: entry.id,
+          ffmCenterCode: String(state.ffmCenter || '').trim().toUpperCase(),
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok || !payload.report) {
+        const error = new Error(payload?.error || `${t('blockedMissingSkuFailed')} HTTP ${response.status}`);
+        error.httpStatus = response.status;
+        throw error;
+      }
+      if (payload.report.ptl !== entry.ptl || payload.report.qu !== entry.qu) {
+        throw new Error(t('blockedMissingSkuFailed'));
+      }
+      panel.data = payload.report;
+      panel.error = '';
+      clientLog('info', 'blocked_missing_skus_loaded', {
+        blockedId: entry.id,
+        ptl: entry.ptl,
+        qu: entry.qu,
+        wallCount: payload.report.summary?.wallsWithIncidences || 0,
+        missingUnits: payload.report.summary?.missingUnits || 0,
+      });
+    } catch (error) {
+      if (Number(error.httpStatus) === 401) clearAuthToken('authBridgeTokenRejectedStatus');
+      panel.data = null;
+      panel.error = isSisuAuthorizationError(error) ? t('authDeniedShort') : (error.message || t('blockedMissingSkuFailed'));
+      clientLog('error', 'blocked_missing_skus_failed', {
+        blockedId: entry.id,
+        ptl: entry.ptl,
+        qu: entry.qu,
+        httpStatus: error.httpStatus || null,
+        message: error.message,
+      });
+    } finally {
+      panel.loading = false;
+      renderBlockedTable();
+    }
+  }
+
+  function toggleMissingSkuPanel(entry) {
+    const panel = getMissingSkuPanel(entry.id);
+    if (panel.expanded) {
+      panel.expanded = false;
+      renderBlockedTable();
+      return;
+    }
+    panel.expanded = true;
+    if (panel.data && !panel.error) renderBlockedTable();
+    else loadMissingSkuPanel(entry);
+  }
+
+  function showBarcode(value, label) {
+    const code = String(value || '').trim().toUpperCase();
+    if (!code) return;
+    barcodeReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    $('#barcodeTitle').textContent = `${label}: ${code}`;
+    if (!window.JsBarcode) {
+      showToast('Бібліотека штрихкодів не завантажена', 'error');
+      return;
+    }
+    JsBarcode('#barcodeSvg', code, {
+      format: 'CODE128',
+      width: 2,
+      height: 80,
+      displayValue: true,
+      fontSize: 18,
+      margin: 10,
+    });
+    const modal = $('#modalBarcode');
+    modal.classList.add('open');
+    modal.setAttribute('aria-hidden', 'false');
+    setTimeout(() => $('#btnCloseBarcode')?.focus(), 0);
+  }
+
+  function closeBarcodeModal() {
+    const modal = $('#modalBarcode');
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+    let focusTarget = barcodeReturnFocus;
+    if (focusTarget && !focusTarget.isConnected && focusTarget.dataset?.wallCode) {
+      focusTarget = Array.from(document.querySelectorAll('[data-wall-code]'))
+        .find(element => element.dataset.wallCode === barcodeReturnFocus.dataset.wallCode) || null;
+    }
+    focusTarget?.focus?.();
+    barcodeReturnFocus = null;
+  }
+
   function renderBlockedTable() {
     const tbody = $('#blockedTableBody');
     const emptyState = $('#emptyState');
@@ -2922,13 +4045,22 @@
       const timeLeft = formatTimeRemaining(h);
       const url = buildURL(entry.ptl);
       const readyClass = entry.readyForResort ? 'blocked-row--ready' : '';
+      const canLoadMissingSkus = entry.reason === 'missing_items';
+      const missingPanel = canLoadMissingSkus ? getMissingSkuPanel(entry.id) : null;
+      const panelId = `blocked-missing-${entry.id}`;
       const physicalLocation = entry.physicalPtlDifferent && entry.physicalPtl
         ? `<div class="blocked-ptl-location">${t('blockedPhysicalLocation')}: <span class="font-mono">${escapeHtml(entry.physicalPtl)}</span></div>`
         : '';
+      const quadrantCell = canLoadMissingSkus
+        ? `<button type="button" class="blocked-missing-toggle btn-toggle-missing-skus" data-id="${escapeHtml(entry.id)}" aria-expanded="${missingPanel.expanded ? 'true' : 'false'}" aria-controls="${escapeHtml(panelId)}" aria-label="${escapeHtml(missingPanel.expanded ? t('blockedMissingSkuHide') : t('blockedMissingSkuShow'))}: ${escapeHtml(entry.qu)}">
+            <span class="font-mono">${escapeHtml(entry.qu)}</span>
+            <span class="blocked-missing-toggle__icon" aria-hidden="true">⌄</span>
+          </button>`
+        : `<span class="font-mono">${escapeHtml(entry.qu)}</span>`;
 
-      return `<tr class="${msdClass} ${readyClass}" data-id="${entry.id}" data-ready-for-resort="${entry.readyForResort ? 'true' : 'false'}">
+      const mainRow = `<tr class="${msdClass} ${readyClass} ${canLoadMissingSkus ? 'blocked-row--missing-expandable' : ''}" data-id="${entry.id}" data-ready-for-resort="${entry.readyForResort ? 'true' : 'false'}">
         <td><span class="font-mono" style="font-weight:600;">${escapeHtml(entry.ptl)}</span>${physicalLocation}</td>
-        <td><span class="font-mono">${escapeHtml(entry.qu)}</span></td>
+        <td>${quadrantCell}</td>
         <td class="msd-cell">
           <div>${formatDateTime(entry.msd)}</div>
           <div class="text-sm" style="opacity:0.7;">${timeLeft}</div>
@@ -2943,7 +4075,40 @@
           <button class="btn btn--ghost btn--icon btn-delete-entry" data-id="${entry.id}" title="Видалити">✕</button>
         </td>
       </tr>`;
+      const detailRow = canLoadMissingSkus && missingPanel.expanded
+        ? `<tr class="blocked-missing-detail-row"><td colspan="7">
+            <section class="blocked-missing-panel" id="${escapeHtml(panelId)}" aria-label="${escapeHtml(t('blockedMissingSkuShow'))}: ${escapeHtml(entry.qu)}">
+              ${renderMissingSkuPanel(entry, missingPanel)}
+            </section>
+          </td></tr>`
+        : '';
+      return mainRow + detailRow;
     }).join('');
+
+    tbody.querySelectorAll('.btn-toggle-missing-skus').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const entry = state.blocked.find(item => item.id === btn.dataset.id);
+        if (entry?.reason === 'missing_items') toggleMissingSkuPanel(entry);
+      });
+    });
+
+    tbody.querySelectorAll('.blocked-row--missing-expandable').forEach(row => {
+      row.addEventListener('click', event => {
+        if (event.target.closest('a, button, input, select, textarea, label')) return;
+        row.querySelector('.btn-toggle-missing-skus')?.click();
+      });
+    });
+
+    tbody.querySelectorAll('.btn-missing-sku-retry').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const entry = state.blocked.find(item => item.id === btn.dataset.id);
+        if (entry?.reason === 'missing_items') loadMissingSkuPanel(entry);
+      });
+    });
+
+    tbody.querySelectorAll('.btn-wall-barcode').forEach(btn => {
+      btn.addEventListener('click', () => showBarcode(btn.dataset.wallCode, t('blockedMissingSkuWall')));
+    });
 
     // Attach delete listeners
     tbody.querySelectorAll('.btn-delete-entry').forEach(btn => {
@@ -2951,6 +4116,7 @@
         const id = btn.dataset.id;
         const removed = state.blocked.find(e => e.id === id);
         state.blocked = state.blocked.filter(e => e.id !== id);
+        missingSkuPanels.delete(id);
         saveJSON(STORAGE.BLOCKED, state.blocked);
         if (removed) logBlockedHistory(removed, 'resolved');
         renderBlockedTable();
@@ -2961,21 +4127,7 @@
     // Attach barcode listeners
     tbody.querySelectorAll('.btn-barcode').forEach(btn => {
       btn.addEventListener('click', () => {
-        const ptl = btn.dataset.ptl;
-        $('#barcodeTitle').textContent = `Штрихкод ${ptl}`;
-        if (window.JsBarcode) {
-          JsBarcode("#barcodeSvg", ptl, {
-            format: "CODE128",
-            width: 2,
-            height: 80,
-            displayValue: true,
-            fontSize: 18,
-            margin: 10
-          });
-        } else {
-          showToast('Бібліотека штрихкодів не завантажена', 'error');
-        }
-        $('#modalBarcode').classList.add('open');
+        showBarcode(btn.dataset.ptl, 'PTL');
       });
     });
   }
@@ -3118,7 +4270,6 @@
     const modal = $('#modalLink');
     const input = $('#modalLinkInput');
     const preview = $('#linkPreview');
-    const authTokenInput = $('#modalAuthTokenInput');
     const ffmCenterInput = $('#modalFFMCenterInput');
 
     function updatePreview() {
@@ -3130,7 +4281,6 @@
     $('#btnSettingsLink').addEventListener('click', () => {
       modal.classList.add('open');
       input.value = state.linkTemplate;
-      if (authTokenInput) authTokenInput.value = state.authToken;
       if (ffmCenterInput) ffmCenterInput.value = state.ffmCenter;
       updatePreview();
       setTimeout(() => input.focus(), 100);
@@ -3151,29 +4301,15 @@
       if (state.linkTemplate.includes('sisuapi.inditex.com') || !state.linkTemplate.includes('{PTL}')) {
         state.linkTemplate = DEFAULT_LINK_TEMPLATE;
       }
-      localStorage.setItem(STORAGE.LINK_TEMPLATE, state.linkTemplate);
-
-      // Save auth token
-      if (authTokenInput) {
-        const typedToken = authTokenInput.value.trim();
-        if (typedToken && !saveAuthToken(typedToken, 'manual')) {
-          warnInvalidAuthToken(null);
-          return;
-        }
-        if (!typedToken) {
-          clearAuthToken();
-        }
-      }
+      safeSetLocalStorage(STORAGE.LINK_TEMPLATE, state.linkTemplate);
 
       // Save FFM Center
       if (ffmCenterInput) {
         state.ffmCenter = ffmCenterInput.value.trim() || 'ZARAPOL';
-        localStorage.setItem(STORAGE.FFM_CENTER, state.ffmCenter);
+        safeSetLocalStorage(STORAGE.FFM_CENTER, state.ffmCenter);
       }
 
       // Sync settings tab fields
-      const settingsAuth = $('#settingsAuthToken');
-      if (settingsAuth) settingsAuth.value = state.authToken;
       const settingsFFM = $('#settingsFFMCenter');
       if (settingsFFM) settingsFFM.value = state.ffmCenter;
 
@@ -3208,7 +4344,7 @@
     settingsLinkInput.value = state.linkTemplate;
     $('#btnSaveLinkTemplate').addEventListener('click', () => {
       state.linkTemplate = settingsLinkInput.value.trim() || DEFAULT_LINK_TEMPLATE;
-      localStorage.setItem(STORAGE.LINK_TEMPLATE, state.linkTemplate);
+      safeSetLocalStorage(STORAGE.LINK_TEMPLATE, state.linkTemplate);
       renderBlockedTable();
       showToast(t('toastSavedLink'), 'success');
     });
@@ -3218,7 +4354,7 @@
     intervalInput.value = state.refreshInterval;
     $('#btnSaveRefreshInterval').addEventListener('click', () => {
       state.refreshInterval = parseInt(intervalInput.value) || DEFAULT_REFRESH_INTERVAL;
-      localStorage.setItem(STORAGE.REFRESH_INTERVAL, state.refreshInterval);
+      safeSetLocalStorage(STORAGE.REFRESH_INTERVAL, state.refreshInterval);
       if (state.autoRefresh) {
         stopAutoRefresh();
         startAutoRefresh();
@@ -3336,40 +4472,41 @@
           const data = JSON.parse(ev.target.result);
           const importedBlocked = Array.isArray(data.blocked) ? data.blocked : null;
           const importedPtlList = Array.isArray(data.ptlList) ? data.ptlList : null;
-          const importedDashboard = data.dashboardData || data.dashboard || null;
           const importedRunnerTasks = Array.isArray(data.runnerTasks) ? data.runnerTasks : null;
           const importedAssignment = data.assignment && typeof data.assignment === 'object' ? normalizeAssignmentStateClient(data.assignment) : null;
+          const importedQuadrantEvents = Array.isArray(data.quadrant_events) ? data.quadrant_events : null;
+          const importedSorterMappings = Array.isArray(data.sorter_mappings) ? data.sorter_mappings : null;
+
+          if (importedQuadrantEvents || importedSorterMappings) {
+            if (!isServerMode()) throw new Error('Operational history restore requires the QuLISTA server');
+            await restoreOperationalBackup(importedQuadrantEvents || [], importedSorterMappings || []);
+          }
 
           if (importedBlocked) {
             state.blocked = normalizeBlockedEntriesClient(importedBlocked);
             saveJSON(STORAGE.BLOCKED, state.blocked);
             await putServerData(STORAGE.BLOCKED, state.blocked);
           }
-          if (data.linkTemplate) { state.linkTemplate = data.linkTemplate; localStorage.setItem(STORAGE.LINK_TEMPLATE, state.linkTemplate); }
-          if (data.apiTemplate) { state.apiTemplate = data.apiTemplate; localStorage.setItem(STORAGE.API_TEMPLATE, state.apiTemplate); }
-          if (data.ptlStatusApi) { state.ptlStatusApi = data.ptlStatusApi; localStorage.setItem(STORAGE.PTL_STATUS_API, state.ptlStatusApi); }
-          if (data.refreshInterval) { state.refreshInterval = data.refreshInterval; localStorage.setItem(STORAGE.REFRESH_INTERVAL, state.refreshInterval); }
+          if (data.linkTemplate) { state.linkTemplate = data.linkTemplate; safeSetLocalStorage(STORAGE.LINK_TEMPLATE, state.linkTemplate); }
+          if (data.apiTemplate) { state.apiTemplate = data.apiTemplate; safeSetLocalStorage(STORAGE.API_TEMPLATE, state.apiTemplate); }
+          if (data.ptlStatusApi) { state.ptlStatusApi = normalizePTLStatusApi(data.ptlStatusApi); safeSetLocalStorage(STORAGE.PTL_STATUS_API, state.ptlStatusApi); }
+          if (data.refreshInterval) { state.refreshInterval = data.refreshInterval; safeSetLocalStorage(STORAGE.REFRESH_INTERVAL, state.refreshInterval); }
           if (data.clientSettings) {
             if (data.clientSettings.linkTemplate) state.linkTemplate = data.clientSettings.linkTemplate;
             if (data.clientSettings.apiTemplate) state.apiTemplate = data.clientSettings.apiTemplate;
-            if (data.clientSettings.ptlStatusApi) state.ptlStatusApi = data.clientSettings.ptlStatusApi;
+            if (data.clientSettings.ptlStatusApi) state.ptlStatusApi = normalizePTLStatusApi(data.clientSettings.ptlStatusApi);
             if (data.clientSettings.refreshInterval) state.refreshInterval = data.clientSettings.refreshInterval;
             if (data.clientSettings.ffmCenter) state.ffmCenter = data.clientSettings.ffmCenter;
-            localStorage.setItem(STORAGE.LINK_TEMPLATE, state.linkTemplate);
-            localStorage.setItem(STORAGE.API_TEMPLATE, state.apiTemplate);
-            localStorage.setItem(STORAGE.PTL_STATUS_API, state.ptlStatusApi);
-            localStorage.setItem(STORAGE.REFRESH_INTERVAL, state.refreshInterval);
-            localStorage.setItem(STORAGE.FFM_CENTER, state.ffmCenter);
+            safeSetLocalStorage(STORAGE.LINK_TEMPLATE, state.linkTemplate);
+            safeSetLocalStorage(STORAGE.API_TEMPLATE, state.apiTemplate);
+            safeSetLocalStorage(STORAGE.PTL_STATUS_API, state.ptlStatusApi);
+            safeSetLocalStorage(STORAGE.REFRESH_INTERVAL, state.refreshInterval);
+            safeSetLocalStorage(STORAGE.FFM_CENTER, state.ffmCenter);
           }
           if (importedPtlList) {
             state.ptlList = importedPtlList;
             saveJSON(STORAGE.PTL_LIST, state.ptlList);
             await putServerData(STORAGE.PTL_LIST, state.ptlList);
-          }
-          if (importedDashboard && typeof importedDashboard === 'object') {
-            state.dashboardData = importedDashboard;
-            saveJSON(STORAGE.DASHBOARD_DATA, state.dashboardData);
-            await putServerData(STORAGE.DASHBOARD_DATA, state.dashboardData);
           }
           if (importedRunnerTasks) {
             state.runnerTasks = importedRunnerTasks;
@@ -3378,7 +4515,7 @@
           }
           if (importedAssignment) {
             state.assignment = importedAssignment;
-            localStorage.setItem(STORAGE.ASSIGNMENT, JSON.stringify(state.assignment));
+            safeSetLocalJSON(STORAGE.ASSIGNMENT, state.assignment);
             await putServerData(STORAGE.ASSIGNMENT, state.assignment);
           }
           reconcileBlockedReadinessClient({ persist: true, notify: false });
@@ -3393,8 +4530,10 @@
           clientLog('info', 'data_import_done', {
             blocked: importedBlocked ? importedBlocked.length : null,
             ptlList: importedPtlList ? importedPtlList.length : null,
-            dashboard: importedDashboard ? Object.keys(importedDashboard).length : null,
+            dashboard: 'ignored_runtime_only',
             assignmentOrders: importedAssignment ? importedAssignment.orders.length : null,
+            quadrantEvents: importedQuadrantEvents ? importedQuadrantEvents.length : null,
+            sorterMappings: importedSorterMappings ? importedSorterMappings.length : null,
           });
           showToast(t('toastImportedData'), 'success');
         } catch (err) {
@@ -3415,25 +4554,18 @@
     const settingsAuthTokenInput = $('#settingsAuthToken');
     const settingsFFMCenterInput = $('#settingsFFMCenter');
     const settingsApiTemplateInput = $('#settingsApiTemplate');
-    const authBookmarklet = $('#authBookmarklet');
-    if (settingsAuthTokenInput) settingsAuthTokenInput.value = state.authToken;
+    if (settingsAuthTokenInput) settingsAuthTokenInput.value = '';
     if (settingsFFMCenterInput) settingsFFMCenterInput.value = state.ffmCenter;
     if (settingsApiTemplateInput) settingsApiTemplateInput.value = state.apiTemplate;
-    if (authBookmarklet) {
-      authBookmarklet.href = getSisuTokenBookmarklet();
-      authBookmarklet.addEventListener('mousedown', () => {
-        authBookmarklet.href = getSisuTokenBookmarklet();
-      });
-      authBookmarklet.addEventListener('click', (event) => {
-        event.preventDefault();
-        copyTextToClipboard(getSisuTokenBookmarklet());
-        const statusEl = $('#apiTestStatus');
-        if (statusEl) {
-          statusEl.textContent = t('authBookmarkCopiedStatus');
-        }
-        clientLog('info', 'auth_bookmarklet_copied', { appOrigin: window.location.origin });
-        showToast(t('authBookmarkCopiedToast'), 'success');
-      });
+    if (state.authToken && !authBridgeWindow) {
+      const info = getAuthTokenInfo(state.authToken);
+      if (Number.isFinite(Number(info.exp)) && Number(info.exp) > Date.now() / 1000) {
+        const time = new Date(Number(info.exp) * 1000).toLocaleTimeString(state.lang === 'pl' ? 'pl-PL' : 'uk-UA', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        setAuthBridgeStatus(t('authBridgeReconnectStatus').replace('{time}', time));
+      }
     }
 
     const btnSaveAPIAuth = $('#btnSaveAPIAuth');
@@ -3445,23 +4577,17 @@
             warnInvalidAuthToken($('#apiTestStatus'));
             return;
           }
-          if (!typedToken) {
-            clearAuthToken();
-          }
         }
         if (settingsFFMCenterInput) {
           state.ffmCenter = settingsFFMCenterInput.value.trim() || 'ZARAPOL';
-          localStorage.setItem(STORAGE.FFM_CENTER, state.ffmCenter);
+          safeSetLocalStorage(STORAGE.FFM_CENTER, state.ffmCenter);
         }
         if (settingsApiTemplateInput) {
           state.apiTemplate = settingsApiTemplateInput.value.trim() || DEFAULT_API_TEMPLATE;
           if (!state.apiTemplate.includes('{PTL}')) state.apiTemplate = DEFAULT_API_TEMPLATE;
-          localStorage.setItem(STORAGE.API_TEMPLATE, state.apiTemplate);
+          safeSetLocalStorage(STORAGE.API_TEMPLATE, state.apiTemplate);
           settingsApiTemplateInput.value = state.apiTemplate;
         }
-        // Sync quick modal fields
-        const modalAuth = $('#modalAuthTokenInput');
-        if (modalAuth) modalAuth.value = state.authToken;
         const modalFFM = $('#modalFFMCenterInput');
         if (modalFFM) modalFFM.value = state.ffmCenter;
 
@@ -3484,187 +4610,13 @@
 
     const btnAutoGetToken = $('#btnAutoGetToken');
     if (btnAutoGetToken) {
-      btnAutoGetToken.addEventListener('click', () => {
-        const helperCode = getSisuTokenHelperCode();
-        copyTextToClipboard(helperCode);
-        window.open('https://sisu.inditex.com/pda-sorting/station-details/ptl/PTL001A', 'qulista_sisu_auth');
-        const statusEl = $('#apiTestStatus');
-        if (statusEl) {
-          statusEl.textContent = t('authHelperStatus');
-        }
-        clientLog('info', 'auth_helper_code_copied', { appOrigin: window.location.origin });
-        showToast(t('authHelperCopiedToast'), 'success');
-      });
+      btnAutoGetToken.addEventListener('click', startSisuAuthBridge);
     }
-  }
 
-  function getSisuTokenHelperCode() {
-    const appOrigin = window.location.origin;
-    const alertSent = t('authHelperAlertSent');
-    const alertNotFound = t('authHelperAlertNotFound');
-    return `(() => {
-  const APP_ORIGIN = ${JSON.stringify(appOrigin)};
-  const ALERT_SENT = ${JSON.stringify(alertSent)};
-  const ALERT_NOT_FOUND = ${JSON.stringify(alertNotFound)};
-  const BRIDGE_KEY = '__qulistaAuthBridge';
-  const KEEPALIVE_URL = 'https://sisuapi.inditex.com/sorting-ptl-api/v1/sorting/detail/PTL001A';
-  const TOKEN_SCAN_INTERVAL_MS = 15000;
-  const KEEPALIVE_INTERVAL_MS = 60000;
-  const jwtRe = /eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+/g;
-
-  function decodePayload(token) {
-    try {
-      const payload = token.split('.')[1]
-        .replace(/-/g, '+')
-        .replace(/_/g, '/');
-      return JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, '=')));
-    } catch {
-      return null;
+    const btnDisconnectSisu = $('#btnDisconnectSisu');
+    if (btnDisconnectSisu) {
+      btnDisconnectSisu.addEventListener('click', disconnectSisuAuth);
     }
-  }
-
-  function addTokensFromText(value, tokens) {
-    if (value == null) return;
-    const matches = String(value).match(jwtRe) || [];
-    for (const token of matches) tokens.add(token);
-  }
-
-  function collectTokens(value, tokens, seen = new Set()) {
-    if (value == null) return;
-    if (typeof value === 'string') {
-      addTokensFromText(value, tokens);
-      try {
-        collectTokens(JSON.parse(value), tokens, seen);
-      } catch {}
-      return;
-    }
-    if (typeof value !== 'object') {
-      addTokensFromText(value, tokens);
-      return;
-    }
-    if (seen.has(value)) return;
-    seen.add(value);
-    for (const child of Object.values(value)) {
-      collectTokens(child, tokens, seen);
-    }
-  }
-
-  function chooseBestToken(tokens) {
-    const now = Math.floor(Date.now() / 1000);
-    return Array.from(tokens)
-      .map(token => {
-        const payload = decodePayload(token);
-        const exp = typeof payload?.exp === 'number' ? payload.exp : 0;
-        return { token, exp, alive: !exp || exp > now + 5 };
-      })
-      .filter(item => item.alive)
-      .sort((a, b) => b.exp - a.exp || b.token.length - a.token.length)[0]?.token || null;
-  }
-
-  function findToken() {
-    const tokens = new Set();
-    for (const store of [localStorage, sessionStorage]) {
-      for (let i = 0; i < store.length; i++) {
-        collectTokens(store.getItem(store.key(i)), tokens);
-      }
-    }
-    return chooseBestToken(tokens);
-  }
-
-  function sendToken(bearer) {
-    navigator.clipboard?.writeText(bearer).catch(() => {});
-    const payload = { type: 'qulista-auth-token', token: bearer, sentAt: Date.now() };
-    let sent = false;
-    try {
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(payload, APP_ORIGIN === 'null' ? '*' : APP_ORIGIN);
-        sent = true;
-      }
-    } catch {}
-    console.log('QuLISTA Bearer Token sent to app and copied to clipboard.');
-    return sent;
-  }
-
-  function tick() {
-    const token = findToken();
-    if (!token) return false;
-    const bearer = 'Bearer ' + token;
-    window[BRIDGE_KEY] = window[BRIDGE_KEY] || {};
-    if (window[BRIDGE_KEY].last === bearer) return true;
-    window[BRIDGE_KEY].last = bearer;
-    sendToken(bearer);
-    return true;
-  }
-
-  async function keepAlive() {
-    const token = findToken();
-    const headers = {
-      accept: 'application/json, text/plain, */*',
-      ffmcentercode: 'ZARAPOL',
-    };
-    if (token) headers.Authorization = 'Bearer ' + token;
-
-    try {
-      const response = await fetch(KEEPALIVE_URL, {
-        method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
-        headers,
-      });
-      console.log('QuLISTA SISU keep-alive status:', response.status);
-    } catch (err) {
-      console.warn('QuLISTA SISU API keep-alive failed:', err?.message || err);
-      try {
-        await fetch(window.location.href, { credentials: 'include', cache: 'no-store' });
-        console.log('QuLISTA SISU page keep-alive done.');
-      } catch (pageErr) {
-        console.warn('QuLISTA SISU page keep-alive failed:', pageErr?.message || pageErr);
-      }
-    } finally {
-      setTimeout(tick, 1200);
-    }
-  }
-
-  const previous = window[BRIDGE_KEY] || {};
-  if (previous.timer) clearInterval(previous.timer);
-  if (previous.tokenTimer) clearInterval(previous.tokenTimer);
-  if (previous.keepAliveTimer) clearInterval(previous.keepAliveTimer);
-  window[BRIDGE_KEY] = {
-    last: previous.last || null,
-    tokenTimer: setInterval(tick, TOKEN_SCAN_INTERVAL_MS),
-    keepAliveTimer: setInterval(keepAlive, KEEPALIVE_INTERVAL_MS),
-  };
-
-  const found = tick();
-  keepAlive();
-  alert(found ? ALERT_SENT : ALERT_NOT_FOUND);
-})();`;
-  }
-
-  function getSisuTokenBookmarklet() {
-    return 'javascript:' + getSisuTokenHelperCode().replace(/\s+/g, ' ');
-  }
-
-  function copyTextToClipboard(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(text).catch(() => fallbackCopyText(text));
-      return;
-    }
-    fallbackCopyText(text);
-  }
-
-  function fallbackCopyText(text) {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.left = '-9999px';
-    document.body.appendChild(textarea);
-    textarea.focus();
-    textarea.select();
-    try {
-      document.execCommand('copy');
-    } catch {}
-    textarea.remove();
   }
 
   // ============================================
@@ -3797,6 +4749,68 @@
     });
   }
 
+  function deriveDashboardLastSuccessAt() {
+    const timestamps = Object.values(state.dashboardData || {})
+      .filter(item => item && item.status !== 'error' && !item.stale && item.fetchedAt)
+      .map(item => new Date(item.fetchedAt).getTime())
+      .filter(Number.isFinite);
+    if (!timestamps.length) return null;
+    return new Date(Math.max(...timestamps)).toISOString();
+  }
+
+  function formatDashboardRefreshTime(value) {
+    if (!value) return '—';
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return '—';
+    return date.toLocaleTimeString(state.lang === 'pl' ? 'pl-PL' : 'uk-UA', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  }
+
+  function renderDashboardFreshness() {
+    const element = $('#dashboardFreshness');
+    if (!element) return;
+    if (
+      !dashboardRefreshMeta.lastSuccessAt
+      && !dashboardRefreshMeta.lastAttemptAt
+      && dashboardRefreshMeta.outcome === 'idle'
+    ) {
+      dashboardRefreshMeta.lastSuccessAt = deriveDashboardLastSuccessAt();
+    }
+
+    const staleAfterMs = Math.max(Number(state.refreshInterval || DEFAULT_REFRESH_INTERVAL) * 2 * 60 * 1000, 10 * 60 * 1000);
+    const successAge = dashboardRefreshMeta.lastSuccessAt
+      ? Date.now() - new Date(dashboardRefreshMeta.lastSuccessAt).getTime()
+      : Infinity;
+    const stale = ['failed', 'auth', 'partial'].includes(dashboardRefreshMeta.outcome)
+      || (dashboardRefreshMeta.lastSuccessAt && successAge > staleAfterMs);
+    const parts = [];
+    if (dashboardRefreshMeta.lastAttemptAt) {
+      parts.push(`${t('dashboardLastAttempt')}: ${formatDashboardRefreshTime(dashboardRefreshMeta.lastAttemptAt)}`);
+    }
+    if (dashboardRefreshMeta.lastSuccessAt) {
+      parts.push(`${t('dashboardLastSuccess')}: ${formatDashboardRefreshTime(dashboardRefreshMeta.lastSuccessAt)}`);
+    } else {
+      parts.push(t('dashboardNeverUpdated'));
+    }
+    if (stale) parts.push(`⚠ ${t('dashboardDataStale')}`);
+
+    element.textContent = parts.join(' · ');
+    element.classList.toggle('dashboard-freshness--stale', Boolean(stale));
+    element.dataset.state = stale ? 'stale' : dashboardRefreshMeta.outcome;
+    element.dataset.lastAttempt = dashboardRefreshMeta.lastAttemptAt || '';
+    element.dataset.lastSuccess = dashboardRefreshMeta.lastSuccessAt || '';
+  }
+
+  function setDashboardRefreshOutcome(outcome, reason = null, { successful = false } = {}) {
+    dashboardRefreshMeta.outcome = outcome;
+    dashboardRefreshMeta.reason = reason;
+    if (successful) dashboardRefreshMeta.lastSuccessAt = new Date().toISOString();
+    renderDashboardFreshness();
+  }
+
   function renderDashboard() {
     const grid = $('#ptlGrid');
     const empty = $('#dashboardEmpty');
@@ -3807,6 +4821,7 @@
       grid.style.display = 'none';
       empty.style.display = 'flex';
       statusLabel.textContent = t('dashboardWaitingSetup');
+      renderDashboardFreshness();
       renderDashboardCheckMap();
       return;
     }
@@ -3819,6 +4834,7 @@
 
     const activeCount = Object.values(state.dashboardData).filter(d => d && d.status === 'active').length;
     statusLabel.textContent = `${state.ptlList.length} PTL · ${activeCount} ${t('dashboardActive')}`;
+    renderDashboardFreshness();
 
     let items = state.ptlList.map(ptl => {
       return { ptl, data: state.dashboardData[ptl] || null };
@@ -3861,6 +4877,19 @@
         const ptl = card.dataset.ptl;
         window.selectedActionPtl = ptl;
         $('#ptlActionTitle').textContent = t('ptlActionTitle').replace('{PTL}', ptl);
+        const queueButton = $('#btnActionQueueQu');
+        const data = getDashboardPtlData(ptl);
+        const status = String(data?.status || '').toLowerCase();
+        const fetchedAt = new Date(data?.fetchedAt || '').getTime();
+        const queueable = Boolean(data)
+          && !data.stale
+          && !data.error
+          && ['active', 'idle'].includes(status)
+          && /^QU[A-Z0-9-]{4,61}$/.test(String(data.qu || '').trim().toUpperCase())
+          && Number.isFinite(fetchedAt)
+          && Date.now() - fetchedAt >= -2 * 60 * 1000
+          && Date.now() - fetchedAt <= PARKING_FRESHNESS_MS;
+        if (queueButton) queueButton.disabled = !queueable;
         $('#modalPtlAction').classList.add('open');
       });
       card.style.cursor = 'pointer';
@@ -3940,7 +4969,7 @@
       statusText = t('statusStop') + (isStale ? '*' : '');
     }
 
-    const lastActivityStr = data.lastActivity
+    const lastActivityStr = data.status !== 'empty' && data.lastActivity
       ? formatDateTime(data.lastActivity) + ` (${Math.round(minsSinceActivity)} ${t('minutesShort')})` 
       : '—';
     const detailsText = isError
@@ -4044,11 +5073,9 @@
   }
 
   function getRunnerStats(tasks) {
-    const today = new Date().toISOString().slice(0, 10);
     return {
       open: tasks.filter(task => (task.status || 'open') === 'open').length,
       issue: tasks.filter(task => task.status === 'issue').length,
-      completedToday: tasks.filter(task => task.status === 'completed' && String(task.completedAt || '').slice(0, 10) === today).length,
     };
   }
 
@@ -4071,7 +5098,7 @@
     const stats = getRunnerStats(state.runnerTasks);
 
     if (subtitle) {
-      subtitle.textContent = `${stats.open} ${t('runnerOpenCount')} · ${stats.issue} ${t('runnerIssueCount')} · ${stats.completedToday} ${t('runnerCompletedToday')}`;
+      subtitle.textContent = `${stats.open} ${t('runnerOpenCount')} · ${stats.issue} ${t('runnerIssueCount')}`;
     }
 
     if (!filtered.length) {
@@ -4132,8 +5159,8 @@
           <div><span>${t('runnerFinished')}</span><strong>${finishedAt ? formatDateTime(finishedAt) : '—'}</strong></div>
           <div><span>${t('historyTableDuration')}</span><strong>${escapeHtml(sortingDuration)}</strong></div>
         </div>
-        ${isCompleted ? `<div class="runner-card__completed">${t('runnerCompletedBy')}: ${escapeHtml(task.completedBy || '—')} · ${formatDateTime(task.completedAt)}</div>` : ''}
-        ${isIssue ? `<div class="runner-card__issue">${t('runnerIssueBy')}: ${escapeHtml(task.issueBy || '—')} · ${formatDateTime(task.issueAt)}${task.issueReason ? ` · ${t('runnerIssueReason')}: ${escapeHtml(task.issueReason)}` : ''}</div>` : ''}
+        ${isCompleted ? `<div class="runner-card__completed">${task.completedBy ? `${t('runnerCompletedBy')}: ${escapeHtml(task.completedBy)} · ` : ''}${formatDateTime(task.completedAt)}</div>` : ''}
+        ${isIssue ? `<div class="runner-card__issue">${task.issueBy ? `${t('runnerIssueBy')}: ${escapeHtml(task.issueBy)} · ` : ''}${formatDateTime(task.issueAt)}${task.issueReason ? ` · ${t('runnerIssueReason')}: ${escapeHtml(task.issueReason)}` : ''}</div>` : ''}
       </div>
       <div class="runner-card__actions">
         <div class="runner-card__route">${t('runnerRoute')}</div>
@@ -4148,8 +5175,8 @@
       try {
         const tasks = await fetch('/api/runner-tasks?limit=2000', { cache: 'no-store' }).then(r => r.json());
         if (Array.isArray(tasks)) {
-          state.runnerTasks = tasks;
-          localStorage.setItem(STORAGE.RUNNER_TASKS, JSON.stringify(tasks));
+          state.runnerTasks = filterPendingRunnerCompletions(tasks);
+          if (!isServerMode()) safeSetLocalJSON(STORAGE.RUNNER_TASKS, tasks);
         }
       } catch (err) {
         clientLog('error', 'runner_tasks_load_failed', { message: err.message });
@@ -4169,41 +5196,68 @@
       payload = null;
     }
     if (!response.ok || payload?.ok === false) {
-      throw new Error(payload?.error || `HTTP ${response.status}`);
+      const error = new Error(payload?.error || `HTTP ${response.status}`);
+      error.httpStatus = response.status;
+      throw error;
     }
     return payload;
   }
 
-  function getRunnerActor() {
-    const input = $('#runnerName');
-    let actor = (input?.value || state.runnerName || '').trim();
-    if (!actor) {
-      actor = (window.prompt(t('runnerNameRequired')) || '').trim();
-      if (input) input.value = actor;
+  function chunkBackupRecords(records, maxChars = 2_000_000, maxItems = 500) {
+    const chunks = [];
+    let chunk = [];
+    let size = 0;
+    for (const record of Array.isArray(records) ? records : []) {
+      const recordSize = JSON.stringify(record).length + 1;
+      if (chunk.length && (chunk.length >= maxItems || size + recordSize > maxChars)) {
+        chunks.push(chunk);
+        chunk = [];
+        size = 0;
+      }
+      chunk.push(record);
+      size += recordSize;
     }
-    if (!actor) {
-      showToast(t('runnerNameRequired'), 'error');
-      input?.focus();
-      return null;
+    if (chunk.length) chunks.push(chunk);
+    return chunks;
+  }
+
+  async function restoreOperationalBackup(quadrantEvents, sorterMappings) {
+    for (const mappings of chunkBackupRecords(sorterMappings, 1_000_000, 1000)) {
+      await fetchJSONOrThrow('/api/operational-backup/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quadrant_events: [], sorter_mappings: mappings }),
+      });
     }
-    state.runnerName = actor;
-    localStorage.setItem(STORAGE.RUNNER_NAME, actor);
-    return actor;
+    for (const events of chunkBackupRecords(quadrantEvents)) {
+      await fetchJSONOrThrow('/api/operational-backup/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quadrant_events: events, sorter_mappings: [] }),
+      });
+    }
   }
 
   async function completeRunnerTask(id, button = null) {
-    const task = state.runnerTasks.find(item => item.id === id);
+    const taskIndex = state.runnerTasks.findIndex(item => item.id === id);
+    const task = taskIndex >= 0 ? state.runnerTasks[taskIndex] : null;
     if (!task) return;
     if (task.status === 'completed') return;
-    const completedBy = getRunnerActor();
-    if (!completedBy) return;
-
+    const previousTask = { ...task };
     const payload = {
       completedAt: new Date().toISOString(),
-      completedBy,
     };
+    const completedTask = { ...task, status: 'completed', ...payload, completedBy: null };
+    delete completedTask.completedNote;
+    delete completedTask.issueAt;
+    delete completedTask.issueBy;
+    delete completedTask.issueReason;
 
     if (button) button.disabled = true;
+    pendingRunnerCompletionIds.add(id);
+    state.runnerTasks.splice(taskIndex, 1);
+    renderRunnerTasks();
+
     if (isServerMode()) {
       try {
         const result = await fetchJSONOrThrow(`/api/runner-tasks/${encodeURIComponent(id)}/complete`, {
@@ -4211,39 +5265,39 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (result?.task) {
+        if (!result?.removed && result?.task) {
           upsertRunnerTaskLocal(result.task, false);
         } else {
-          await loadRunnerTasks();
+          state.runnerTasks = state.runnerTasks.filter(item => item.id !== id);
+          renderRunnerTasks();
         }
+        pendingRunnerCompletionIds.delete(id);
       } catch (err) {
-        if (button) button.disabled = false;
+        pendingRunnerCompletionIds.delete(id);
+        if (!state.runnerTasks.some(item => item.id === id)) {
+          state.runnerTasks.splice(Math.min(taskIndex, state.runnerTasks.length), 0, previousTask);
+        }
+        renderRunnerTasks();
         clientLog('error', 'runner_task_complete_failed', { id, message: err.message });
         showToast(err.message, 'error');
         return;
       }
     } else {
-      Object.assign(task, { status: 'completed', ...payload });
-      delete task.issueAt;
-      delete task.issueBy;
-      delete task.issueReason;
-      localStorage.setItem(STORAGE.RUNNER_TASKS, JSON.stringify(state.runnerTasks));
-      renderRunnerTasks();
+      pendingRunnerCompletionIds.delete(id);
+      logLocalSessionHistory(completedTask, 'runner_completed');
+      safeSetLocalJSON(STORAGE.RUNNER_TASKS, state.runnerTasks);
     }
 
-    clientLog('info', 'runner_task_completed_client', { id, ptl: task.ptl, qu: task.qu, completedBy });
-    showToast(`${t('runnerTaskDoneToast')}: ${task.ptl}`, 'success');
+    clientLog('info', 'runner_task_completed_client', { id, ptl: completedTask.ptl, qu: completedTask.qu });
+    showToast(`${t('runnerTaskDoneToast')}: ${completedTask.ptl}`, 'success');
   }
 
   async function markRunnerTaskIssue(id, button = null) {
     const task = state.runnerTasks.find(item => item.id === id);
     if (!task || task.status === 'completed') return;
-    const issueBy = getRunnerActor();
-    if (!issueBy) return;
     const issueReason = (window.prompt(t('runnerIssuePrompt')) || '').trim();
     const payload = {
       issueAt: new Date().toISOString(),
-      issueBy,
       issueReason: issueReason || null,
     };
 
@@ -4268,7 +5322,7 @@
       }
     } else {
       Object.assign(task, { status: 'issue', ...payload });
-      localStorage.setItem(STORAGE.RUNNER_TASKS, JSON.stringify(state.runnerTasks));
+      if (!isServerMode()) safeSetLocalJSON(STORAGE.RUNNER_TASKS, state.runnerTasks);
       logLocalSessionHistory(task, 'runner_issue');
       renderRunnerTasks();
     }
@@ -4277,7 +5331,6 @@
       id,
       ptl: task.ptl,
       qu: task.qu,
-      issueBy,
       issueReason: issueReason || null,
     });
     showToast(`${t('runnerTaskIssueToast')}: ${task.ptl}`, 'info');
@@ -4286,15 +5339,14 @@
   async function reopenRunnerTask(id) {
     const task = state.runnerTasks.find(item => item.id === id);
     if (!task) return;
-    const reopenedBy = getRunnerActor();
-    if (!reopenedBy) return;
+    const reopenedAt = new Date().toISOString();
 
     if (isServerMode()) {
       try {
         const result = await fetchJSONOrThrow(`/api/runner-tasks/${encodeURIComponent(id)}/reopen`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reopenedAt: new Date().toISOString(), reopenedBy }),
+          body: JSON.stringify({ reopenedAt }),
         });
         if (result?.task) {
           upsertRunnerTaskLocal(result.task, false);
@@ -4308,18 +5360,18 @@
       }
     } else {
       task.status = 'open';
-      task.reopenedAt = new Date().toISOString();
-      task.reopenedBy = reopenedBy;
+      task.reopenedAt = reopenedAt;
+      task.reopenedBy = null;
       delete task.completedAt;
       delete task.completedBy;
       delete task.issueAt;
       delete task.issueBy;
       delete task.issueReason;
-      localStorage.setItem(STORAGE.RUNNER_TASKS, JSON.stringify(state.runnerTasks));
+      if (!isServerMode()) safeSetLocalJSON(STORAGE.RUNNER_TASKS, state.runnerTasks);
       renderRunnerTasks();
     }
 
-    clientLog('warn', 'runner_task_reopened_client', { id, ptl: task.ptl, qu: task.qu, reopenedBy });
+    clientLog('warn', 'runner_task_reopened_client', { id, ptl: task.ptl, qu: task.qu });
     showToast(`${t('runnerTaskReopenToast')}: ${task.ptl}`, 'info');
   }
 
@@ -4327,18 +5379,10 @@
     const filter = $('#runnerStatusFilter');
     if (!filter) return;
     const search = $('#runnerSearch');
-    const name = $('#runnerName');
     const refreshBtn = $('#btnRefreshRunner');
 
     filter.addEventListener('change', renderRunnerTasks);
     search?.addEventListener('input', renderRunnerTasks);
-    if (name) {
-      name.value = state.runnerName;
-      name.addEventListener('input', () => {
-        state.runnerName = name.value.trim();
-        localStorage.setItem(STORAGE.RUNNER_NAME, state.runnerName);
-      });
-    }
     refreshBtn?.addEventListener('click', () => {
       clientLog('info', 'runner_tasks_refresh_clicked');
       loadRunnerTasks();
@@ -4374,26 +5418,22 @@
     return {
       sorters: Array.isArray(input.sorters) ? input.sorters.map(sorter => ({
         ...sorter,
-        refId: normalizeAssignmentRefId(sorter.refId),
-        prz: String(sorter.prz || '').trim().toUpperCase(),
+        refId: normalizeAssignmentRefId(sorter.rfid || sorter.refId),
+        rfid: normalizeAssignmentRefId(sorter.rfid || sorter.refId),
+        prz: normalizePozLogin(sorter.poz || sorter.prz || ''),
+        poz: normalizePozLogin(sorter.poz || sorter.prz || ''),
       })).filter(sorter => sorter.refId && sorter.prz) : [],
       orders: normalizeAssignmentQueueClient(Array.isArray(input.orders) ? input.orders.map(order => {
         const status = String(order.status || 'ready').trim().toLowerCase();
         const pc = normalizeAssignmentSourceLocation(order.pc || order.pk || order.sourceLocation || '');
-        const explicitRecommendedPtl = String(order.recommendedPtl || order.suggestedPtl || order.ptlRecommendation || '').trim().toUpperCase();
-        const homePtl = inferRecommendedPtlFromLocation(pc);
-        const canRefreshRecommendation = ['ready', 'parked', 'waiting', 'queued', 'in_transit', 'picking'].includes(status)
-          && !order.assignedToRefId
-          && !order.completedAt;
+        const sourceCenterCode = String(order.sourceCenterCode || '').trim().toUpperCase();
         return {
           ...order,
           id: String(order.id || generateId()),
           ptl: String(order.ptl || '').trim().toUpperCase(),
           pc,
-          homePtl,
-          recommendedPtl: canRefreshRecommendation
-            ? recommendAssignmentPtlClient(pc, explicitRecommendedPtl)
-            : (normalizePtlName(explicitRecommendedPtl) || homePtl),
+          homePtl: '',
+          recommendedPtl: '',
           actualPtl: String(order.actualPtl || '').trim().toUpperCase(),
           locationStage: String(order.locationStage || '').trim().toLowerCase(),
           status,
@@ -4404,11 +5444,30 @@
           parkedContainers: Array.isArray(order.parkedContainers) ? order.parkedContainers.map(String) : [],
           containersInTransit: Number.isFinite(Number(order.containersInTransit)) ? Number(order.containersInTransit) : 0,
           containersInTransitIds: Array.isArray(order.containersInTransitIds) ? order.containersInTransitIds.map(String) : [],
+          containersInTransitEntries: Array.isArray(order.containersInTransitEntries)
+            ? order.containersInTransitEntries.map(item => ({
+              id: String(item?.id || '').trim().toUpperCase(),
+              pickedAtDateTime: item?.pickedAtDateTime || null,
+            })).filter(item => item.id)
+            : [],
           containersInWay: Number.isFinite(Number(order.containersInWay)) ? Number(order.containersInWay) : 0,
           containersInWayIds: Array.isArray(order.containersInWayIds) ? order.containersInWayIds.map(String) : [],
           pickedItems: normalizeAssignmentNumber(order.pickedItems),
           totalSku: normalizeAssignmentNumber(order.totalSku ?? order.qty),
-          readyForQueue: Boolean(order.readyForQueue),
+          readyForQueue: order.sourceActive === false ? false : Boolean(order.readyForQueue),
+          sourceActive: order.sourceActive !== false,
+          sourceObservedAt: order.sourceObservedAt || order.observedAt || null,
+          sourceSnapshotId: String(order.sourceSnapshotId || ''),
+          sourceStateHash: String(order.sourceStateHash || ''),
+          sourceCenterCode,
+          sourceBrandName: String(order.sourceBrandName || '').trim().toUpperCase(),
+          liveCandidatePresent: order.liveCandidatePresent == null ? null : Boolean(order.liveCandidatePresent),
+          lastCandidateSyncAt: order.lastCandidateSyncAt || null,
+          assignedToPrz: normalizePozLogin(order.assignedToPrz || ''),
+          handoffPtl: normalizePtlName(order.handoffPtl || ''),
+          handoffBaselineUsers: Array.isArray(order.handoffBaselineUsers)
+            ? order.handoffBaselineUsers.map(value => String(value || '').trim().toUpperCase()).filter(Boolean)
+            : [],
           queuePosition: status === 'queued' && Number.isFinite(Number(order.queuePosition)) ? Number(order.queuePosition) : null,
         };
       }) : []),
@@ -4429,11 +5488,24 @@
 
   function saveAssignmentLocal() {
     state.assignment = normalizeAssignmentStateClient(state.assignment);
-    localStorage.setItem(STORAGE.ASSIGNMENT, JSON.stringify(state.assignment));
+    if (!isServerMode()) safeSetLocalJSON(STORAGE.ASSIGNMENT, state.assignment);
   }
 
   function normalizeAssignmentRefId(value) {
-    return String(value || '').trim().toUpperCase().replace(/\s+/g, '');
+    const normalized = String(value || '').trim().replace(/\s+/g, '');
+    return /^\d{4,32}$/.test(normalized) ? normalized : '';
+  }
+
+  function normalizePozLogin(value) {
+    const compact = String(value || '').trim().toUpperCase().replace(/\s+/g, '');
+    const normalized = /^\d{4}$/.test(compact) ? `POZ${compact}` : compact;
+    return /^POZ\d{4}$/.test(normalized) ? normalized : '';
+  }
+
+  function setAssignmentFieldInvalid(field, invalid) {
+    if (!field) return;
+    if (invalid) field.setAttribute('aria-invalid', 'true');
+    else field.removeAttribute('aria-invalid');
   }
 
   function normalizeAssignmentSourceLocation(value) {
@@ -4441,13 +5513,6 @@
     const match = text.match(/(?:PK|PC|ПК)?\s*0*(\d{1,3})A?\b/);
     if (!match) return '';
     return `PK${match[1].padStart(3, '0')}`;
-  }
-
-  function inferRecommendedPtlFromLocation(value) {
-    const source = normalizeAssignmentSourceLocation(value);
-    const match = source.match(/PK0*(\d{1,3})\b/);
-    if (!match) return '';
-    return `PTL${match[1].padStart(3, '0')}A`;
   }
 
   function ptlNumberFromName(value) {
@@ -4469,47 +5534,14 @@
     return match ? match[1] : null;
   }
 
-  function isAssignmentPtlOccupiedClient(ptl) {
-    const data = getDashboardPtlData(ptl);
-    if (!data) return false;
-    const status = String(data.status || '').trim().toLowerCase();
-    if (['empty', 'error'].includes(status)) return false;
-    if (['active', 'idle', 'sorting', 'assigned'].includes(status)) return true;
-    const total = Number(data.total ?? data.totalContainers ?? 0);
-    return Number.isFinite(total) && total > 0;
-  }
-
-  function getAssignmentPtlCandidatesClient() {
-    const list = Array.isArray(state.ptlList) && state.ptlList.length
-      ? state.ptlList.map(normalizePtlName)
-      : Array.from({ length: 130 }, (_, index) => `PTL${String(index + 1).padStart(3, '0')}A`);
-    return [...new Set(list.filter(Boolean))];
-  }
-
-  function recommendAssignmentPtlClient(sourceLocation, explicitRecommendedPtl = '', additionalOccupied = new Set()) {
-    const homePtl = inferRecommendedPtlFromLocation(sourceLocation);
-    const fallback = normalizePtlName(explicitRecommendedPtl);
-    const preferred = fallback || homePtl;
-    if (!preferred) return '';
-    if (!additionalOccupied.has(preferred) && !isAssignmentPtlOccupiedClient(preferred)) return preferred;
-
-    const preferredNumber = ptlNumberFromName(preferred);
-    const candidates = getAssignmentPtlCandidatesClient()
-      .filter(ptl => !additionalOccupied.has(ptl) && !isAssignmentPtlOccupiedClient(ptl))
-      .map(ptl => ({ ptl, n: ptlNumberFromName(ptl) }))
-      .filter(item => Number.isFinite(item.n));
-
-    if (!candidates.length || !Number.isFinite(preferredNumber)) return preferred;
-    candidates.sort((a, b) => Math.abs(a.n - preferredNumber) - Math.abs(b.n - preferredNumber) || a.n - b.n);
-    return candidates[0].ptl;
-  }
-
   function assignmentStatusLabel(status) {
     const key = {
       ready: 'assignmentReady',
       parked: 'assignmentParked',
+      picked: 'assignmentPicked',
       waiting: 'statusWaiting',
       in_transit: 'assignmentTransit',
+      moving: 'assignmentTransit',
       picking: 'assignmentPicking',
       queued: 'assignmentQueued',
       assigned: 'assignmentAssigned',
@@ -4528,6 +5560,7 @@
     const status = String(order?.status || '').toLowerCase();
     return status === 'queued'
       && !order.assignedToRefId
+      && !order.assignedToPrz
       && !order.completedAt;
   }
 
@@ -4584,9 +5617,8 @@
   }
 
   function formatAssignmentSubtitle(assignment) {
-    return t('assignmentSubtitle')
-      .replace('{orders}', assignment.orders.length)
-      .replace('{sorters}', assignment.sorters.length);
+    const operationalCount = assignment.orders.filter(order => !order.completedAt).length;
+    return t('assignmentSubtitle').replace('{orders}', operationalCount);
   }
 
   function findDashboardMatchByQu(qu) {
@@ -4595,9 +5627,132 @@
     for (const [ptl, data] of Object.entries(state.dashboardData || {})) {
       if (!data || String(data.qu || '').trim().toUpperCase() !== normalizedQu) continue;
       if (['empty', 'error'].includes(String(data.status || '').toLowerCase())) continue;
+      if (data.stale || data.error) continue;
+      if (String(data.sourceCenterCode || '').trim().toUpperCase() !== String(state.ffmCenter || '').trim().toUpperCase()) continue;
+      const fetchedAt = new Date(data.fetchedAt || '').getTime();
+      if (!Number.isFinite(fetchedAt) || Date.now() - fetchedAt > PARKING_FRESHNESS_MS) continue;
       return { ptl, data };
     }
     return null;
+  }
+
+  function normalizeParkingStateClient(data) {
+    const input = data && typeof data === 'object' ? data : {};
+    const current = normalizeAssignmentStateClient({
+      orders: Array.isArray(input.current) ? input.current : [],
+    }).orders.map(order => ({
+      ...order,
+      id: `candidate:${order.sourceKey || order.id}`,
+      isParkingCandidate: true,
+    }));
+    return {
+      current,
+      events: Array.isArray(input.events) ? input.events : [],
+      snapshots: Array.isArray(input.snapshots) ? input.snapshots : [],
+      latestLiveSnapshot: input.latestLiveSnapshot || null,
+      stats: input.stats && typeof input.stats === 'object' ? input.stats : {},
+    };
+  }
+
+  function isParkingSnapshotFresh(candidate = null) {
+    const snapshot = state.parking?.latestLiveSnapshot;
+    const observedAt = snapshot?.observedAt;
+    const timestamp = observedAt ? new Date(observedAt).getTime() : NaN;
+    const configuredCenter = String(state.ffmCenter || '').trim().toUpperCase();
+    const snapshotCenter = String(snapshot?.filter?.ffmCenterCode || '').trim().toUpperCase();
+    const candidateCenter = String(candidate?.sourceCenterCode || snapshotCenter).trim().toUpperCase();
+    return Boolean(configuredCenter)
+      && snapshotCenter === configuredCenter
+      && candidateCenter === configuredCenter
+      && Number.isFinite(timestamp)
+      && Date.now() - timestamp <= PARKING_FRESHNESS_MS;
+  }
+
+  function parkingPickedPercent(order) {
+    const total = Number(order?.totalSku ?? order?.qty ?? 0);
+    const picked = Number(order?.pickedItems ?? 0);
+    if (!(total > 0)) return 0;
+    return Math.max(0, Math.min(100, picked / total * 100));
+  }
+
+  function parkingCandidateStage(order) {
+    const totalContainers = Number(order?.containersTotal || 0);
+    const readyContainers = Number(order?.containersReady || 0);
+    const parkedCount = Array.isArray(order?.parkedContainers) ? order.parkedContainers.length : 0;
+    const allContainersParked = totalContainers > 0
+      && readyContainers === totalContainers
+      && parkedCount === readyContainers
+      && Number(order?.containersInTransit || 0) === 0
+      && Number(order?.containersInWay || 0) === 0;
+    if (allContainersParked) return 'parked';
+    const totalItems = Number(order?.totalSku ?? order?.qty ?? 0);
+    const pickedItems = Number(order?.pickedItems ?? 0);
+    if (totalItems > 0 && pickedItems >= totalItems) return 'picked';
+    return 'picking';
+  }
+
+  function sortParkingCandidates(orders, stage) {
+    return [...orders].sort((a, b) => {
+      const due = assignmentOrderDueValue(a) - assignmentOrderDueValue(b);
+      if (due !== 0) return due;
+      if (stage === 'picking') {
+        const progress = parkingPickedPercent(b) - parkingPickedPercent(a);
+        if (progress !== 0) return progress;
+      }
+      return String(a.qu || a.sourceKey || '').localeCompare(String(b.qu || b.sourceKey || ''));
+    });
+  }
+
+  function getVisibleParkingCandidates(assignment) {
+    const materialized = new Set((assignment.orders || [])
+      .filter(order => order.sourceKey && ['queued', 'assigned', 'completed'].includes(order.status))
+      .map(order => order.sourceKey));
+    return (state.parking?.current || [])
+      .filter(order => order.sourceActive !== false && order.sourceKey && !materialized.has(order.sourceKey))
+      .map(order => ({
+        ...order,
+        candidateStage: parkingCandidateStage(order),
+        pickedPercent: parkingPickedPercent(order),
+      }));
+  }
+
+  function isLegacyFskSuperseded(order) {
+    if (order?.source !== 'fsk' || !order.sourceKey) return false;
+    return (state.parking?.current || []).some(candidate => candidate.sourceKey === order.sourceKey);
+  }
+
+  function renderAssignmentFreshness() {
+    const element = $('#assignmentFreshness');
+    if (!element) return;
+    const snapshot = state.parking?.latestLiveSnapshot;
+    if (!snapshot?.observedAt) {
+      element.textContent = t('assignmentParkingNever');
+      element.dataset.state = 'idle';
+      return;
+    }
+    const fresh = isParkingSnapshotFresh();
+    element.textContent = `${fresh ? t('assignmentParkingFresh') : `⚠ ${t('assignmentParkingStale')}`} · ${formatDateTime(snapshot.observedAt)} · ${snapshot.recordCount ?? state.parking.current.length} PK`;
+    element.dataset.state = fresh ? 'fresh' : 'stale';
+  }
+
+  function renderAssignmentFlow(assignment, candidates) {
+    const flow = $('#assignmentFlow');
+    if (!flow) return;
+    const activeOrders = assignment.orders.filter(order => order.status === 'assigned' && !order.completedAt);
+    const stages = [
+      ['parked', t('assignmentFlowParked'), candidates.filter(order => order.candidateStage === 'parked').length],
+      ['picked', t('assignmentFlowPicked'), candidates.filter(order => order.candidateStage === 'picked').length],
+      ['picking', t('assignmentFlowPicking'), candidates.filter(order => order.candidateStage === 'picking').length],
+      ['queued', t('assignmentFlowQueued'), assignment.orders.filter(order => order.status === 'queued' && !order.completedAt).length],
+      ['issued', t('assignmentFlowIssued'), activeOrders.length],
+      ['sorted', t('assignmentFlowSorted'), assignment.orders.filter(order => order.completedAt).length],
+    ];
+    flow.innerHTML = stages.map(([stage, label, count], index) => `
+      <li class="assignment-flow__step assignment-flow__step--${stage}">
+        <span>${escapeHtml(label)}</span><strong>${count}</strong>
+        ${index < stages.length - 1 ? '<i aria-hidden="true">→</i>' : ''}
+      </li>
+    `).join('');
   }
 
   function getAssignmentLocationInfo(order) {
@@ -4606,46 +5761,37 @@
       order?.location && !String(order.location).toUpperCase().startsWith('PTL') ? String(order.location).toUpperCase() : ''
     );
     const sourceLocation = normalizeAssignmentSourceLocation(rawSourceLocation);
-    const explicitRecommendedPtl = order?.recommendedPtl || (
-      order?.ptl && !order?.actualPtl ? order.ptl : ''
-    );
-    const homePtl = order?.homePtl || inferRecommendedPtlFromLocation(sourceLocation);
-    const canRefreshRecommendation = ['ready', 'parked', 'waiting', 'in_transit', 'picking'].includes(String(order?.status || '').toLowerCase())
-      && !order?.assignedToRefId
-      && !order?.completedAt;
-    const recommendedPtl = canRefreshRecommendation
-      ? recommendAssignmentPtlClient(sourceLocation, explicitRecommendedPtl)
-      : (normalizePtlName(explicitRecommendedPtl) || homePtl);
-    const actualPtl = order?.actualPtl || dashboardMatch?.ptl || (
-      order?.locationStage === 'ptl' ? order?.ptl : ''
-    );
+    const assignedPtl = normalizePtlName(order?.actualPtl || order?.ptl || '');
+    const matchedPtl = normalizePtlName(dashboardMatch?.ptl || '');
+    const actualPtl = matchedPtl && (!assignedPtl || matchedPtl === assignedPtl) ? matchedPtl : '';
     return {
       sourceLocation: sourceLocation || 'PK —',
-      homePtl: homePtl || '',
-      recommendedPtl: recommendedPtl || '—',
+      homePtl: '',
+      recommendedPtl: '',
+      assignedPtl: assignedPtl || '',
       actualPtl: actualPtl || '',
-      primary: actualPtl || sourceLocation || 'PK —',
-      stage: actualPtl ? 'ptl' : 'pk',
-      recommendationChanged: Boolean(homePtl && recommendedPtl && homePtl !== recommendedPtl),
+      primary: actualPtl || assignedPtl || sourceLocation || 'PK —',
+      stage: actualPtl ? 'ptl' : (assignedPtl ? 'issued' : 'pk'),
+      recommendationChanged: false,
       dashboardStatus: dashboardMatch?.data?.status || null,
     };
   }
 
-  function renderAssignmentStats(assignment) {
+  function renderAssignmentStats(assignment, candidates = []) {
     const stats = $('#assignmentStats');
     if (!stats) return;
-    const picking = assignment.orders.filter(order => ['picking', 'in_transit', 'waiting'].includes(order.status) && !order.completedAt).length;
-    const ready = assignment.orders.filter(order => ['ready', 'parked'].includes(order.status) && !order.completedAt).length;
+    const parked = candidates.filter(order => order.candidateStage === 'parked').length;
+    const picked = candidates.filter(order => order.candidateStage === 'picked').length;
+    const picking = candidates.filter(order => order.candidateStage === 'picking').length;
     const queued = assignment.orders.filter(order => order.status === 'queued' && !order.completedAt).length;
     const active = assignment.orders.filter(order => order.status === 'assigned' && !order.completedAt).length;
-    const sorters = assignment.sorters.length;
 
     stats.innerHTML = [
+      [parked, t('assignmentParkedTitle')],
+      [picked, t('assignmentPickedTitle')],
       [picking, t('assignmentPickingTitle')],
-      [ready, t('assignmentReadyTitle')],
       [queued, t('assignmentQueueTitle')],
       [active, t('assignmentActiveTitle')],
-      [sorters, t('assignmentSorterCount')],
     ].map(([value, label]) => `
       <div class="assignment-stat">
         <strong>${escapeHtml(String(value))}</strong>
@@ -4656,37 +5802,54 @@
 
   function renderAssignment() {
     const status = $('#assignmentStatus');
+    const parkedList = $('#assignmentParkedList');
+    const pickedList = $('#assignmentPickedList');
     const pickingList = $('#assignmentPickingList');
-    const readyList = $('#assignmentReadyList');
     const activeList = $('#assignmentActiveList');
     const queueList = $('#assignmentQueueList');
-    const sorterList = $('#assignmentSorterList');
-    if (!status || !pickingList || !readyList || !activeList || !queueList || !sorterList) return;
+    if (!status || !parkedList || !pickedList || !pickingList || !activeList || !queueList) return;
 
     state.assignment = normalizeAssignmentStateClient(state.assignment);
     const assignment = state.assignment;
+    const parkingCandidates = getVisibleParkingCandidates(assignment);
+    const manualCandidates = assignment.orders
+      .filter(order => !['queued', 'assigned', 'completed'].includes(order.status) && !order.completedAt
+        && order.source !== 'fsk-live' && !isLegacyFskSuperseded(order))
+      .map(order => ({
+        ...order,
+        candidateStage: ['ready', 'parked'].includes(order.status) ? 'parked' : parkingCandidateStage(order),
+        pickedPercent: parkingPickedPercent(order),
+      }));
+    const candidates = [...parkingCandidates, ...manualCandidates];
     status.textContent = formatAssignmentSubtitle(assignment);
-    renderAssignmentStats(assignment);
+    renderAssignmentStats(assignment, candidates);
+    renderAssignmentFreshness();
+    renderAssignmentFlow(assignment, candidates);
 
-    const pickingOrders = sortAssignmentOrdersClient(assignment.orders.filter(order =>
-      ['picking', 'in_transit', 'waiting'].includes(order.status) && !order.completedAt
-    ));
+    const parkedOrders = sortParkingCandidates(candidates.filter(order => order.candidateStage === 'parked'), 'parked');
+    parkedList.innerHTML = parkedOrders.length
+      ? parkedOrders.map(order => safeRenderAssignmentOrderCard(order, order.isParkingCandidate ? 'candidate' : 'ready')).join('')
+      : `<div class="assignment-empty">${t('assignmentEmptyParked')}</div>`;
+
+    const pickedOrders = sortParkingCandidates(candidates.filter(order => order.candidateStage === 'picked'), 'picked');
+    pickedList.innerHTML = pickedOrders.length
+      ? pickedOrders.map(order => safeRenderAssignmentOrderCard(order, order.isParkingCandidate ? 'candidate' : 'ready')).join('')
+      : `<div class="assignment-empty">${t('assignmentEmptyPicked')}</div>`;
+
+    const pickingOrders = sortParkingCandidates(candidates.filter(order => order.candidateStage === 'picking'), 'picking');
     pickingList.innerHTML = pickingOrders.length
-      ? pickingOrders.map(order => safeRenderAssignmentOrderCard(order, 'picking')).join('')
+      ? pickingOrders.map(order => safeRenderAssignmentOrderCard(order, order.isParkingCandidate ? 'candidate' : 'ready')).join('')
       : `<div class="assignment-empty">${t('assignmentEmptyPicking')}</div>`;
-
-    const readyOrders = sortAssignmentOrdersClient(assignment.orders.filter(order =>
-      ['ready', 'parked'].includes(order.status) && !order.completedAt
-    ));
-    readyList.innerHTML = readyOrders.length
-      ? readyOrders.map(order => safeRenderAssignmentOrderCard(order, 'ready')).join('')
-      : `<div class="assignment-empty">${t('assignmentEmptyReady')}</div>`;
 
     const queueOrders = sortAssignmentOrdersClient(assignment.orders.filter(order =>
       order.status === 'queued' && !order.completedAt
     ));
     queueList.innerHTML = queueOrders.length
-      ? queueOrders.map(order => safeRenderAssignmentOrderCard(order, 'queued')).join('')
+      ? queueOrders.map((order, index) => safeRenderAssignmentOrderCard({
+        ...order,
+        clientQueueIndex: index,
+        clientQueueLength: queueOrders.length,
+      }, 'queued')).join('')
       : `<div class="assignment-empty">${t('assignmentEmptyQueue')}</div>`;
 
     const activeOrders = assignment.orders
@@ -4696,13 +5859,10 @@
       ? activeOrders.map(order => safeRenderAssignmentOrderCard(order, 'assigned')).join('')
       : `<div class="assignment-empty">${t('assignmentEmptyActive')}</div>`;
 
-    sorterList.innerHTML = assignment.sorters.length
-      ? assignment.sorters.map(sorter => safeRenderAssignmentSorterCard(sorter, assignment.orders)).join('')
-      : `<div class="assignment-empty">${t('assignmentEmptySorters')}</div>`;
-
     const counts = {
+      assignmentParkedCount: parkedOrders.length,
+      assignmentPickedCount: pickedOrders.length,
       assignmentPickingCount: pickingOrders.length,
-      assignmentReadyCount: readyOrders.length,
       assignmentQueueCount: queueOrders.length,
       assignmentActiveCount: activeOrders.length,
     };
@@ -4755,7 +5915,6 @@
   }
 
   function renderAssignmentOrderCard(order, column) {
-    const location = getAssignmentLocationInfo(order);
     const containers = order.containersTotal != null
       ? `${order.containersReady ?? 0}/${order.containersTotal}`
       : '—';
@@ -4763,54 +5922,69 @@
       ? `${order.pickedItems ?? order.skuInParkedContainers ?? 0}/${order.totalSku ?? order.qty ?? 0}`
       : '—';
     const msdClass = getMSDClass(hoursUntilMSD(order.msd));
-    const assignedText = order.assignedToPrz || order.assignedToRefId || '—';
+    const assignedText = order.assignedToPrz || '—';
+    const sourceLocation = order.handoffPtl || order.pc || order.ptl || '—';
+    const pickedPercent = Math.round(Number(order.pickedPercent ?? parkingPickedPercent(order)) || 0);
+    const candidateQueueButton = `<button class="btn btn--primary btn--sm" data-assignment-action="enqueue-candidate" data-source-key="${escapeHtml(order.sourceKey || '')}">${t('assignmentQueueAdd')}</button>`;
+    const queueUpDisabled = Number(order.clientQueueIndex) <= 0 ? ' disabled' : '';
+    const queueDownDisabled = Number(order.clientQueueIndex) >= Number(order.clientQueueLength) - 1 ? ' disabled' : '';
     const actionButtons = {
       ready: `
         <button class="btn btn--primary btn--sm" data-assignment-action="enqueue" data-id="${escapeHtml(order.id)}">${t('assignmentQueueAdd')}</button>
       `,
+      candidate: candidateQueueButton,
       queued: `
-        <button class="btn btn--ghost btn--sm" data-assignment-action="queue-up" data-id="${escapeHtml(order.id)}" aria-label="${t('assignmentQueueUp')}">↑</button>
-        <button class="btn btn--ghost btn--sm" data-assignment-action="queue-down" data-id="${escapeHtml(order.id)}" aria-label="${t('assignmentQueueDown')}">↓</button>
-        <button class="btn btn--secondary btn--sm" data-assignment-action="dequeue" data-id="${escapeHtml(order.id)}">${t('assignmentQueueRemove')}</button>
+        <button class="btn btn--ghost btn--sm" data-assignment-action="queue-up" data-id="${escapeHtml(order.id)}" aria-label="${t('assignmentQueueUp')}"${queueUpDisabled}>↑</button>
+        <button class="btn btn--ghost btn--sm" data-assignment-action="queue-down" data-id="${escapeHtml(order.id)}" aria-label="${t('assignmentQueueDown')}"${queueDownDisabled}>↓</button>
       `,
       assigned: `
-        <button class="btn btn--secondary btn--sm" data-assignment-action="print" data-id="${escapeHtml(order.id)}">${t('assignmentPrint')}</button>
-        <button class="btn btn--primary btn--sm" data-assignment-action="complete" data-id="${escapeHtml(order.id)}">${t('assignmentComplete')}</button>
         <button class="btn btn--ghost btn--sm" data-assignment-action="release" data-id="${escapeHtml(order.id)}">${t('assignmentRelease')}</button>
       `,
     }[column] || '';
     const actions = actionButtons ? `<div class="assignment-order-card__actions">${actionButtons}</div>` : '';
-    const draggable = ['ready', 'queued'].includes(column);
     const queueBadge = column === 'queued'
       ? `<span class="assignment-order-card__queue-position">#${escapeHtml(String(order.queuePosition || '—'))}</span>`
       : '';
     const parkedContainers = Array.isArray(order.parkedContainers) ? order.parkedContainers : [];
+    const displayStatus = order.candidateStage || order.status;
+    const hasLiveCandidateSource = order.source === 'fsk-live' || String(order.sourceKey || '').startsWith('fsk:');
+    const liveCandidateStage = hasLiveCandidateSource ? parkingCandidateStage(order) : null;
+    const liveCandidateStatus = hasLiveCandidateSource && ['queued', 'assigned'].includes(column)
+      ? `<div><span>${t('assignmentPkStatus')}</span><strong>${escapeHtml(order.liveCandidatePresent === false
+        ? t('assignmentCandidateNotInLatest')
+        : assignmentStatusLabel(liveCandidateStage))}</strong></div>`
+      : '';
+    const livePickingProgress = hasLiveCandidateSource
+      && ['queued', 'assigned'].includes(column)
+      && order.liveCandidatePresent !== false
+      && liveCandidateStage === 'picking'
+      ? `<div><span>${t('assignmentPickedPercent')}</span><strong>${pickedPercent}%</strong></div>`
+      : '';
 
-    return `<article class="assignment-order-card assignment-order-card--${escapeHtml(order.status)} ${msdClass}" data-assignment-order-id="${escapeHtml(order.id)}" data-assignment-column="${escapeHtml(column)}" draggable="${draggable ? 'true' : 'false'}">
+    return `<article class="assignment-order-card assignment-order-card--${escapeHtml(displayStatus)} ${msdClass}" data-assignment-order-id="${escapeHtml(order.id)}" data-assignment-source-key="${escapeHtml(order.sourceKey || '')}" data-assignment-column="${escapeHtml(column)}">
       <div class="assignment-order-card__header">
         <div>
-          <div class="assignment-order-card__location">${escapeHtml(location.primary)}</div>
+          <div class="assignment-order-card__location">${escapeHtml(sourceLocation)}</div>
           <div class="assignment-order-card__qu">${escapeHtml(order.qu || '—')}</div>
         </div>
         <div class="assignment-order-card__badges">
           ${queueBadge}
-          ${location.stage === 'ptl' ? `<span class="assignment-order-card__stage">${t('assignmentOnPtl')}</span>` : ''}
-          <span class="assignment-order-card__status">${escapeHtml(assignmentStatusLabel(order.status))}</span>
+          <span class="assignment-order-card__status">${escapeHtml(assignmentStatusLabel(displayStatus))}</span>
         </div>
       </div>
       <div class="assignment-order-card__meta">
-        <div><span>${t('assignmentSourceLocation')}</span><strong>${escapeHtml(location.sourceLocation)}</strong></div>
-        ${location.recommendationChanged ? `<div><span>${t('assignmentHomePtl')}</span><strong>${escapeHtml(location.homePtl)}</strong></div>` : ''}
-        <div><span>${t('assignmentRecommendedPtl')}</span><strong>${escapeHtml(location.recommendedPtl)}</strong></div>
-        ${location.actualPtl ? `<div><span>${t('assignmentActualPtl')}</span><strong>${escapeHtml(location.actualPtl)}</strong></div>` : ''}
+        <div><span>${t('assignmentSourceLocation')}</span><strong>${escapeHtml(sourceLocation)}</strong></div>
         <div><span>MSD</span><strong>${order.msd ? formatDateTime(order.msd) : '—'}</strong></div>
         <div><span>${t('historyTableQty')}</span><strong>${escapeHtml(String(order.qty ?? '—'))}</strong></div>
         <div><span>${t('containersShort')}</span><strong>${escapeHtml(containers)}</strong></div>
         <div><span>Picked / total</span><strong>${escapeHtml(itemProgress)}</strong></div>
+        ${displayStatus === 'picking' ? `<div><span>${t('assignmentPickedPercent')}</span><strong>${pickedPercent}%</strong></div>` : ''}
+        ${liveCandidateStatus}
+        ${livePickingProgress}
         <div><span>FSK</span><strong>${escapeHtml(order.parkingPhase || order.source || '—')}</strong></div>
         ${(order.containersInTransit || order.containersInWay) ? `<div><span>Transit / way</span><strong>${escapeHtml(`${order.containersInTransit || 0}/${order.containersInWay || 0}`)}</strong></div>` : ''}
         ${order.consumable ? `<div><span>Consumable</span><strong>${escapeHtml(order.consumable)}</strong></div>` : ''}
-        <div><span>PRZ</span><strong>${escapeHtml(assignedText)}</strong></div>
+        ${column === 'assigned' ? `<div><span>POZ</span><strong>${escapeHtml(assignedText)}</strong></div>` : ''}
       </div>
       ${parkedContainers.length ? `<details class="assignment-order-card__containers"><summary>${t('containersShort')}: ${parkedContainers.length}</summary><div>${parkedContainers.map(escapeHtml).join(' · ')}</div></details>` : ''}
       ${order.note ? `<div class="assignment-order-card__note">${escapeHtml(formatAssignmentNote(order.note))}</div>` : ''}
@@ -4831,14 +6005,15 @@
         <strong>${escapeHtml(sorter.prz || '—')}</strong>
         <span>${escapeHtml(sorter.name || sorter.refId || '—')}</span>
       </div>
-      <em>${current ? escapeHtml(location.actualPtl || location.recommendedPtl || location.sourceLocation || current.qu || '—') : t('assignmentSorterIdle')}</em>
+      <em>${current ? escapeHtml(location.actualPtl || location.assignedPtl || location.sourceLocation || current.qu || '—') : t('assignmentSorterIdle')}</em>
     </article>`;
   }
 
-  function setAssignmentResult(type, html) {
+  function setAssignmentResult(type, html, context = {}) {
     const result = $('#assignmentResult');
     if (!result) return;
     result.dataset.resultType = type || '';
+    result.dataset.orderId = context.orderId || '';
     result.className = `assignment-result${type ? ` assignment-result--${type}` : ''}`;
     result.innerHTML = html;
   }
@@ -4855,34 +6030,31 @@
     const result = $('#assignmentResult');
     if (!result?.dataset.resultType) return;
     const assignment = normalizeAssignmentStateClient(state.assignment);
-    const activeOrder = assignment.orders.find(order => order.status === 'assigned' && !order.completedAt);
+    const activeOrder = assignment.orders.find(order =>
+      order.id === result.dataset.orderId
+      && order.status === 'assigned'
+      && !order.completedAt
+    );
     if (['assigned', 'current'].includes(result.dataset.resultType) && activeOrder) {
-      const sorter = assignment.sorters.find(item => item.refId === activeOrder.assignedToRefId) || null;
       const title = result.dataset.resultType === 'current' ? t('assignmentCurrentTitle') : t('assignmentAssignedTitle');
-      const minutes = estimateAssignmentMinutesClient(activeOrder);
       setAssignmentResult(result.dataset.resultType, `
-        <div class="assignment-result__eyebrow">${escapeHtml(activeOrder.assignedToPrz || sorter?.prz || activeOrder.assignedToRefId || '')}</div>
+        <div class="assignment-result__eyebrow">${escapeHtml(activeOrder.assignedToPrz || '')}</div>
         <div class="assignment-result__title">${title}</div>
         ${renderAssignmentOrderSummary(activeOrder)}
-        <div class="assignment-result__text">${t('assignmentReturnIn')} ${minutes} ${t('assignmentMinutes')}</div>
-        <div class="assignment-result__actions"><button class="btn btn--primary btn--sm" data-assignment-action="print" data-id="${escapeHtml(activeOrder.id)}">${t('assignmentPrint')}</button></div>
-      `);
+      `, { orderId: activeOrder.id });
     }
   }
 
   function renderAssignmentOrderSummary(order) {
-    const location = getAssignmentLocationInfo(order);
+    const sourceLocation = order?.handoffPtl || order?.pc || order?.ptl || '—';
     const containers = order?.containersTotal != null
       ? `${order.containersReady ?? 0}/${order.containersTotal}`
       : '—';
     return `
       <div class="assignment-result__order">
-        <strong>${escapeHtml(location.primary)}</strong>
+        <strong>${escapeHtml(sourceLocation)}</strong>
         <span>${escapeHtml(order?.qu || '—')}</span>
-        <span>${t('assignmentSourceLocation')}: ${escapeHtml(location.sourceLocation)}</span>
-        ${location.recommendationChanged ? `<span>${t('assignmentHomePtl')}: ${escapeHtml(location.homePtl)}</span>` : ''}
-        <span>${t('assignmentRecommendedPtl')}: ${escapeHtml(location.recommendedPtl)}</span>
-        ${location.actualPtl ? `<span>${t('assignmentActualPtl')}: ${escapeHtml(location.actualPtl)}</span>` : ''}
+        <span>${t('assignmentSourceLocation')}: ${escapeHtml(sourceLocation)}</span>
         <span>MSD ${order?.msd ? formatDateTime(order.msd) : '—'}</span>
         <span>${t('historyTableQty')}: ${escapeHtml(String(order?.qty ?? '—'))}</span>
         <span>${t('containersShort')}: ${escapeHtml(containers)}</span>
@@ -4932,23 +6104,28 @@
     hideAssignmentRegistration();
     if (result?.action === 'assigned' || result?.action === 'current') {
       const title = result.action === 'current' ? t('assignmentCurrentTitle') : t('assignmentAssignedTitle');
-      const minutes = Number(result.estimateMinutes || estimateAssignmentMinutesClient(result.order));
       setAssignmentResult(result.action, `
-        <div class="assignment-result__eyebrow">${escapeHtml(result.sorter?.prz || result.sorter?.refId || '')}</div>
+        <div class="assignment-result__eyebrow">${escapeHtml(result.poz || result.order?.assignedToPrz || '')}</div>
         <div class="assignment-result__title">${title}</div>
         ${renderAssignmentOrderSummary(result.order)}
-        <div class="assignment-result__text">${t('assignmentReturnIn')} ${minutes} ${t('assignmentMinutes')}</div>
-        <div class="assignment-result__actions"><button class="btn btn--primary btn--sm" data-assignment-action="print" data-id="${escapeHtml(result.order?.id || '')}">${t('assignmentPrint')}</button></div>
-      `);
+      `, { orderId: result.order?.id || '' });
       return;
     }
 
     if (result?.action === 'help') {
-      const minutes = Number(result.waitMinutes || getAssignmentReturnMinutesClient());
       setAssignmentResult('help', `
-        <div class="assignment-result__eyebrow">${escapeHtml(result.sorter?.prz || result.refId || '')}</div>
+        <div class="assignment-result__eyebrow">${escapeHtml(result.poz || '')}</div>
         <div class="assignment-result__title">${t('assignmentHelpTitle')}</div>
-        <div class="assignment-result__text">${t('assignmentHelpText')} ${t('assignmentReturnIn')} ${minutes} ${t('assignmentMinutes')}.</div>
+        <div class="assignment-result__text">${t('assignmentHelpText')}</div>
+      `);
+      return;
+    }
+
+    if (result?.action === 'review') {
+      setAssignmentResult('review', `
+        <div class="assignment-result__eyebrow">${escapeHtml(result.sorter?.prz || result.sorter?.refId || '')}</div>
+        <div class="assignment-result__title">${t('assignmentReviewTitle')}</div>
+        <div class="assignment-result__text">${t('assignmentReviewText')}</div>
       `);
       return;
     }
@@ -4984,10 +6161,6 @@
 
   async function importAssignmentFile(file, button = null) {
     if (!file) return;
-    if (file.size > 8 * 1024 * 1024) {
-      showToast('Import file exceeds 8 MB', 'error');
-      return;
-    }
     if (!isServerMode()) {
       showToast(t('assignmentImportFailed'), 'error');
       return;
@@ -4996,15 +6169,24 @@
     if (button) button.disabled = true;
     setAssignmentImportStatus(t('assignmentImportReading'), 'loading');
     try {
-      const safeText = sanitizeAssignmentImportText(await file.text());
+      const text = await file.text();
+      const isWorkCapture = /^qulista-work-capture-/i.test(file.name)
+        || /"format"\s*:\s*"qulista-work-capture\/v2"/.test(text.slice(0, 4096));
+      if (isWorkCapture) {
+        const message = t('assignmentCaptureImportDisabled');
+        setAssignmentImportStatus(message, 'info');
+        clientLog('info', 'parking_capture_import_ignored', { fileName: file.name });
+        showToast(message, 'info');
+        return;
+      }
+      if (file.size > 8 * 1024 * 1024) throw new Error('FSK snapshot exceeds 8 MB');
+      const safeText = sanitizeAssignmentImportText(text);
       const result = await assignmentApi('/api/assignment/import', {
         method: 'POST',
         body: JSON.stringify({ fileName: file.name, text: safeText }),
       });
       state.assignment = normalizeAssignmentStateClient(result.assignment);
       saveAssignmentLocal();
-      const blockedResult = reconcileBlockedReadinessClient({ persist: true, notify: true });
-      if (blockedResult.changed) renderBlockedTable();
       renderAssignment();
       const message = t('assignmentImportDone')
         .replace('{count}', result.summary?.imported ?? 0)
@@ -5019,6 +6201,7 @@
       });
       showToast(message, 'success');
     } catch (error) {
+      if (Number(error.httpStatus) === 401) clearAuthToken('authBridgeTokenRejectedStatus');
       setAssignmentImportStatus(`${t('assignmentImportFailed')}: ${error.message}`, 'error');
       clientLog('error', 'assignment_fsk_import_failed', { fileName: file.name, message: error.message });
       showToast(error.message, 'error');
@@ -5033,16 +6216,11 @@
     if (!order) throw new Error('Assignment order not found');
 
     if (action === 'enqueue') {
-      if (!order.readyForQueue && !['ready', 'parked', 'waiting'].includes(order.status)) {
-        throw new Error('Quadrant is not ready for queue');
-      }
+      if (order.completedAt) throw new Error('Quadrant is already completed');
+      if (order.status === 'assigned') throw new Error('Use return-to-queue for an issued quadrant');
       order.status = 'queued';
       order.queuedAt = new Date().toISOString();
       order.queuePosition = assignment.orders.filter(item => item.status === 'queued').length;
-    } else if (action === 'dequeue') {
-      order.status = order.readyForQueue ? 'ready' : 'picking';
-      order.queuedAt = null;
-      order.queuePosition = null;
     } else if (action === 'move') {
       const queued = assignment.orders.filter(item => item.status === 'queued')
         .sort((a, b) => Number(a.queuePosition) - Number(b.queuePosition));
@@ -5052,6 +6230,8 @@
       queued.splice(currentIndex, 1);
       queued.splice(targetIndex, 0, order);
       queued.forEach((item, index) => { item.queuePosition = index + 1; });
+    } else {
+      throw new Error('Unknown queue action');
     }
 
     state.assignment = normalizeAssignmentStateClient(assignment);
@@ -5083,6 +6263,37 @@
     }
   }
 
+  function parkingCandidateErrorMessage(code) {
+    return {
+      candidate_changed: t('assignmentCandidateChanged'),
+      candidate_stale: t('assignmentCandidateStale'),
+      candidate_not_ready: t('assignmentCandidateNotReady'),
+      candidate_not_found: t('assignmentCandidateChanged'),
+    }[String(code || '')] || String(code || 'Unknown candidate error');
+  }
+
+  async function enqueueParkingCandidate(sourceKey, button = null) {
+    if (!sourceKey || !isServerMode()) return false;
+    if (button) button.disabled = true;
+    try {
+      const result = await assignmentApi(`/api/assignment/candidates/${encodeURIComponent(sourceKey)}/queue`, {
+        method: 'POST',
+        body: '{}',
+      });
+      state.assignment = normalizeAssignmentStateClient(result.assignment);
+      saveAssignmentLocal();
+      renderAssignment();
+      return true;
+    } catch (error) {
+      const message = parkingCandidateErrorMessage(error.message);
+      clientLog('error', 'assignment_candidate_queue_failed', { sourceKey, message: error.message });
+      showToast(message, 'error');
+      return false;
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
   function printAssignmentOrder(id) {
     const assignment = normalizeAssignmentStateClient(state.assignment);
     const order = assignment.orders.find(item => item.id === id);
@@ -5097,8 +6308,8 @@
       <div class="assignment-print-ticket__qu">${escapeHtml(order.qu || '—')}</div>
       <div class="assignment-print-ticket__meta">
         <span>PK: ${escapeHtml(order.pc || '—')}</span>
-        <span>PRZ: ${escapeHtml(order.assignedToPrz || sorter?.prz || '—')}</span>
-        <span>REF: ${escapeHtml(order.assignedToRefId || sorter?.refId || '—')}</span>
+        <span>POZ: ${escapeHtml(order.assignedToPrz || sorter?.prz || '—')}</span>
+        <span>RFID: ${escapeHtml(order.assignedToRefId || sorter?.refId || '—')}</span>
       </div>
     `;
     document.body.classList.add('assignment-printing');
@@ -5113,58 +6324,56 @@
       .filter(Boolean));
   }
 
-  function issueAssignmentLocal(refId) {
+  function issueAssignmentLocal(pozDigits) {
     const assignment = normalizeAssignmentStateClient(state.assignment);
-    const normalizedRef = normalizeAssignmentRefId(refId);
-    const sorter = assignment.sorters.find(item => item.refId === normalizedRef);
-    if (!sorter) return { ok: true, action: 'register', refId: normalizedRef, assignment };
+    const poz = normalizePozLogin(pozDigits);
 
-    const current = assignment.orders.find(order => order.assignedToRefId === normalizedRef && order.status === 'assigned' && !order.completedAt);
-    if (current) return { ok: true, action: 'current', sorter, order: current, estimateMinutes: estimateAssignmentMinutesClient(current), assignment };
+    const current = assignment.orders.find(order => order.assignedToPrz === poz && order.status === 'assigned' && !order.completedAt);
+    if (current) return { ok: true, action: 'current', poz, order: current, assignment };
 
     const order = sortAssignmentOrdersClient(assignment.orders).find(isAssignmentOrderAvailableClient);
-    if (!order) return { ok: true, action: 'help', sorter, waitMinutes: getAssignmentReturnMinutesClient(), assignment };
+    if (!order) return { ok: true, action: 'help', poz, assignment };
 
-    const actualPtl = recommendAssignmentPtlClient(order.pc, order.recommendedPtl || order.homePtl, getActiveAssignmentPtlsClient(assignment, order.id));
     Object.assign(order, {
       status: 'assigned',
       assignedAt: new Date().toISOString(),
-      assignedToRefId: sorter.refId,
-      assignedToPrz: sorter.prz,
+      assignedToRefId: null,
+      assignedToPrz: poz,
       issuedQueuePosition: order.queuePosition,
       queuePosition: null,
       queuedAt: null,
-      actualPtl,
-      ptl: actualPtl,
-      locationStage: actualPtl ? 'ptl' : order.locationStage,
+      actualPtl: '',
+      locationStage: 'issued',
     });
     assignment.updatedAt = new Date().toISOString();
     state.assignment = assignment;
     saveAssignmentLocal();
-    return { ok: true, action: 'assigned', sorter, order, estimateMinutes: estimateAssignmentMinutesClient(order), assignment };
+    return { ok: true, action: 'assigned', poz, order, assignment };
   }
 
   async function issueAssignment(button = null) {
     const input = $('#assignmentRefInput');
-    const refId = normalizeAssignmentRefId(input?.value);
-    if (!refId) {
+    const pozDigits = String(input?.value || '').trim();
+    if (!/^\d{4}$/.test(pozDigits)) {
+      setAssignmentFieldInvalid(input, true);
       showToast(t('assignmentRefRequired'), 'error');
       input?.focus();
       return;
     }
+    setAssignmentFieldInvalid(input, false);
 
     if (button) button.disabled = true;
     try {
       const result = isServerMode()
         ? await assignmentApi('/api/assignment/issue', {
           method: 'POST',
-          body: JSON.stringify({ refId }),
+          body: JSON.stringify({ pozDigits }),
         })
-        : issueAssignmentLocal(refId);
+        : issueAssignmentLocal(pozDigits);
       showAssignmentResponse(result);
-      clientLog('info', 'assignment_issue_client', { refId, action: result.action });
+      clientLog('info', 'assignment_issue_client', { poz: normalizePozLogin(pozDigits), action: result.action });
     } catch (err) {
-      clientLog('error', 'assignment_issue_failed', { refId, message: err.message });
+      clientLog('error', 'assignment_issue_failed', { poz: normalizePozLogin(pozDigits), message: err.message });
       showToast(err.message, 'error');
     } finally {
       if (button) button.disabled = false;
@@ -5175,24 +6384,28 @@
     const register = $('#assignmentRegister');
     const refInput = $('#assignmentRefInput');
     const refId = normalizeAssignmentRefId(register?.dataset.refId || refInput?.value);
-    const prz = String($('#assignmentPrzInput')?.value || '').trim().toUpperCase();
+    const prz = normalizePozLogin($('#assignmentPrzInput')?.value);
     const name = String($('#assignmentNameInput')?.value || '').trim();
     if (!refId) {
+      setAssignmentFieldInvalid(refInput, true);
       showToast(t('assignmentRefRequired'), 'error');
       return;
     }
     if (!prz) {
+      setAssignmentFieldInvalid($('#assignmentPrzInput'), true);
       showToast(t('assignmentPrzRequired'), 'error');
       $('#assignmentPrzInput')?.focus();
       return;
     }
+    setAssignmentFieldInvalid(refInput, false);
+    setAssignmentFieldInvalid($('#assignmentPrzInput'), false);
 
     if (button) button.disabled = true;
     try {
       if (isServerMode()) {
         const result = await assignmentApi('/api/assignment/sorters', {
           method: 'POST',
-          body: JSON.stringify({ refId, prz, name }),
+          body: JSON.stringify({ rfid: refId, poz: prz, name }),
         });
         if (result.assignment) {
           state.assignment = normalizeAssignmentStateClient(result.assignment);
@@ -5212,6 +6425,10 @@
       await issueAssignment();
     } catch (err) {
       clientLog('error', 'assignment_sorter_save_failed', { refId, prz, message: err.message });
+      if (/mapping_conflict|mapping conflict/i.test(err.message)) {
+        setAssignmentFieldInvalid(refInput, true);
+        setAssignmentFieldInvalid($('#assignmentPrzInput'), true);
+      }
       showToast(err.message, 'error');
     } finally {
       if (button) button.disabled = false;
@@ -5246,8 +6463,8 @@
     return normalizeAssignmentStateClient({
       ...emptyAssignmentState(),
       sorters: existingSorters.length ? existingSorters : [
-        { id: 'sorter-demo-1', refId: 'REF1001', prz: 'PRZ001', name: 'Demo 1', createdAt: new Date(now).toISOString() },
-        { id: 'sorter-demo-2', refId: 'REF1002', prz: 'PRZ002', name: 'Demo 2', createdAt: new Date(now).toISOString() },
+        { id: 'sorter-demo-1', refId: '000000001001', prz: 'POZ1001', name: 'Demo 1', createdAt: new Date(now).toISOString() },
+        { id: 'sorter-demo-2', refId: '000000001002', prz: 'POZ1002', name: 'Demo 2', createdAt: new Date(now).toISOString() },
       ],
       orders: replace ? manualOrders : [...normalizeAssignmentStateClient(state.assignment).orders, ...manualOrders],
       updatedAt: new Date(now).toISOString(),
@@ -5278,6 +6495,97 @@
     }
   }
 
+  async function loadParkingState() {
+    if (!isServerMode()) {
+      renderAssignmentFreshness();
+      return state.parking;
+    }
+    try {
+      const parking = await fetch('/api/parking/state?events=300&snapshots=50', { cache: 'no-store' }).then(response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      });
+      acceptServerRuntime(parking.runtimeId);
+      state.parking = normalizeParkingStateClient(parking);
+      renderAssignment();
+      void refreshOpenQuadrantCard();
+      return state.parking;
+    } catch (error) {
+      clientLog('error', 'parking_state_load_failed', { message: error.message });
+      renderAssignmentFreshness();
+      return state.parking;
+    }
+  }
+
+  async function refreshParkingData(reason = 'unknown') {
+    const authBlock = getAuthTokenBlock(PARKING_MIN_TOKEN_TTL_SEC);
+    if (authBlock.blocked) {
+      clientLog('warn', 'parking_refresh_skipped_auth', { reason: authBlock.reason, auth: authBlock.info });
+      renderAssignmentFreshness();
+      return false;
+    }
+    setAssignmentImportStatus(t('assignmentParkingRefreshing'), 'loading');
+    try {
+      const result = await fetchJSONOrThrow('/api/sisu/runner/parkings/refresh', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildSisuProxyHeaders(),
+        },
+        body: JSON.stringify({ ffmCenterCode: state.ffmCenter, brandName: 'ZARA' }),
+      });
+      acceptServerRuntime(result.snapshot?.runtimeId);
+      state.parking = normalizeParkingStateClient({
+        ...state.parking,
+        runtimeId: result.snapshot?.runtimeId,
+        current: result.current,
+        stats: result.stats,
+        latestLiveSnapshot: result.snapshot,
+      });
+      if (result.assignment) {
+        state.assignment = normalizeAssignmentStateClient(result.assignment);
+        saveAssignmentLocal();
+      }
+      renderAssignment();
+      void refreshOpenQuadrantCard();
+      const message = `${t('assignmentParkingFresh')}: ${result.snapshot?.recordCount ?? result.current?.length ?? 0}`;
+      setAssignmentImportStatus(message, 'success');
+      clientLog('info', 'parking_refresh_complete', {
+        reason,
+        pageCount: result.snapshot?.pageCount ?? 0,
+        recordCount: result.snapshot?.recordCount ?? 0,
+        readyCount: result.stats?.ready ?? 0,
+      });
+      return true;
+    } catch (error) {
+      setAssignmentImportStatus(`${t('assignmentImportFailed')}: ${error.message}`, 'error');
+      clientLog('error', 'parking_refresh_failed', { reason, message: error.message });
+      renderAssignmentFreshness();
+      return false;
+    }
+  }
+
+  async function requestParkingRefresh(reason = 'unknown', button = null) {
+    parkingRefreshRequested = true;
+    parkingRefreshRequestedReason = reason;
+    if (!appReady || parkingRefreshRequestRunning) return false;
+    parkingRefreshRequestRunning = true;
+    if (button) button.disabled = true;
+    try {
+      let result = false;
+      while (parkingRefreshRequested) {
+        const requestedReason = parkingRefreshRequestedReason || 'unknown';
+        parkingRefreshRequested = false;
+        parkingRefreshRequestedReason = null;
+        result = await refreshParkingData(requestedReason);
+      }
+      return result;
+    } finally {
+      parkingRefreshRequestRunning = false;
+      if (button) button.disabled = false;
+    }
+  }
+
   async function loadAssignment() {
     if (isServerMode()) {
       try {
@@ -5293,34 +6601,9 @@
     renderAssignment();
   }
 
-  async function resetAssignment(button = null) {
-    if (!window.confirm(t('assignmentConfirmReset'))) return;
-    if (button) button.disabled = true;
-    try {
-      if (isServerMode()) {
-        const result = await assignmentApi('/api/assignment?keepSorters=true', { method: 'DELETE' });
-        state.assignment = normalizeAssignmentStateClient(result.assignment);
-      } else {
-        const sorters = normalizeAssignmentStateClient(state.assignment).sorters;
-        state.assignment = { ...emptyAssignmentState(), sorters, updatedAt: new Date().toISOString() };
-      }
-      saveAssignmentLocal();
-      renderAssignment();
-      setAssignmentWaitingResult();
-      showToast(t('assignmentResetDone'), 'success');
-    } catch (err) {
-      clientLog('error', 'assignment_reset_failed', { message: err.message });
-      showToast(err.message, 'error');
-    } finally {
-      if (button) button.disabled = false;
-    }
-  }
-
   async function addAssignmentOrder(button = null) {
     const qu = String($('#assignmentOrderQu')?.value || `QU-DEMO-${Date.now().toString().slice(-5)}`).trim().toUpperCase();
     const location = normalizeAssignmentSourceLocation($('#assignmentOrderLocation')?.value || 'PK001');
-    const explicitRecommendedPtl = String($('#assignmentOrderRecommendedPtl')?.value || '').trim().toUpperCase();
-    const recommendedPtl = recommendAssignmentPtlClient(location, explicitRecommendedPtl);
     const msdValue = $('#assignmentOrderMsd')?.value || '';
     const msd = msdValue ? new Date(msdValue).toISOString() : new Date(Date.now() + 4 * 3600000).toISOString();
     const qty = Number($('#assignmentOrderQty')?.value || 0);
@@ -5330,7 +6613,6 @@
     const payload = {
       qu,
       pc: location,
-      recommendedPtl,
       msd,
       qty,
       containersReady,
@@ -5355,37 +6637,13 @@
       }
       saveAssignmentLocal();
       renderAssignment();
-      ['assignmentOrderQu', 'assignmentOrderLocation', 'assignmentOrderRecommendedPtl', 'assignmentOrderQty', 'assignmentOrderReady', 'assignmentOrderTotal'].forEach(id => {
+      ['assignmentOrderQu', 'assignmentOrderLocation', 'assignmentOrderQty', 'assignmentOrderReady', 'assignmentOrderTotal'].forEach(id => {
         const el = $('#' + id);
         if (el) el.value = '';
       });
-      syncAssignmentRecommendationHint();
       showToast(t('assignmentOrderAdded'), 'success');
     } catch (err) {
       clientLog('error', 'assignment_order_add_failed', { message: err.message });
-      showToast(err.message, 'error');
-    } finally {
-      if (button) button.disabled = false;
-    }
-  }
-
-  async function completeAssignmentOrder(id, button = null) {
-    if (button) button.disabled = true;
-    try {
-      if (isServerMode()) {
-        const result = await assignmentApi(`/api/assignment/orders/${encodeURIComponent(id)}/complete`, { method: 'PATCH' });
-        state.assignment = normalizeAssignmentStateClient(result.assignment);
-      } else {
-        const assignment = normalizeAssignmentStateClient(state.assignment);
-        const order = assignment.orders.find(item => item.id === id);
-        if (order) Object.assign(order, { status: 'completed', completedAt: new Date().toISOString() });
-        state.assignment = assignment;
-      }
-      saveAssignmentLocal();
-      renderAssignment();
-      setAssignmentWaitingResult();
-    } catch (err) {
-      clientLog('error', 'assignment_order_complete_failed', { id, message: err.message });
       showToast(err.message, 'error');
     } finally {
       if (button) button.disabled = false;
@@ -5396,22 +6654,23 @@
     if (button) button.disabled = true;
     try {
       if (isServerMode()) {
-        const result = await assignmentApi(`/api/assignment/orders/${encodeURIComponent(id)}/release`, { method: 'PATCH' });
+        const result = await assignmentApi(`/api/assignment/orders/${encodeURIComponent(id)}/return-to-queue`, { method: 'PATCH' });
         state.assignment = normalizeAssignmentStateClient(result.assignment);
       } else {
         const assignment = normalizeAssignmentStateClient(state.assignment);
         const order = assignment.orders.find(item => item.id === id);
         if (order) {
           const releasedAt = new Date().toISOString();
+          const sourcePtl = order.source === 'dashboard-handoff' ? (order.handoffPtl || order.ptl || '') : '';
           Object.assign(order, {
             status: 'queued',
             releasedAt,
             assignedAt: null,
             assignedToRefId: null,
             assignedToPrz: null,
-            ptl: '',
+            ptl: sourcePtl,
             actualPtl: '',
-            locationStage: '',
+            locationStage: sourcePtl ? 'ptl' : 'pk',
             queuedAt: releasedAt,
             queuePosition: assignment.orders.filter(item => item.status === 'queued').length + 1,
           });
@@ -5429,42 +6688,20 @@
     }
   }
 
-  function syncAssignmentRecommendationHint() {
-    const locationInput = $('#assignmentOrderLocation');
-    const recommendedInput = $('#assignmentOrderRecommendedPtl');
-    if (!locationInput || !recommendedInput || recommendedInput.value.trim()) return;
-    const recommendation = recommendAssignmentPtlClient(locationInput.value, '');
-    recommendedInput.placeholder = recommendation || t('assignmentRecommendedPtlPlaceholder');
-  }
-
   function initAssignmentTab() {
     const issueBtn = $('#btnAssignmentIssue');
     if (!issueBtn) return;
     const refInput = $('#assignmentRefInput');
-    const locationInput = $('#assignmentOrderLocation');
-    const recommendedInput = $('#assignmentOrderRecommendedPtl');
     const importButton = $('#btnAssignmentImport');
     const importInput = $('#assignmentImportFile');
     const assignmentTab = $('#tab-assignment');
-    const queueList = $('#assignmentQueueList');
     issueBtn.addEventListener('click', () => issueAssignment(issueBtn));
+    refInput?.addEventListener('input', () => setAssignmentFieldInvalid(refInput, false));
     refInput?.addEventListener('keydown', event => {
       if (event.key === 'Enter') issueAssignment(issueBtn);
     });
-    locationInput?.addEventListener('input', syncAssignmentRecommendationHint);
-    recommendedInput?.addEventListener('input', () => {
-      if (!recommendedInput.value.trim()) syncAssignmentRecommendationHint();
-    });
-    document.querySelectorAll('.assignment-chip').forEach(chip => {
-      chip.addEventListener('click', () => {
-        if (refInput) refInput.value = chip.dataset.ref || '';
-        issueAssignment(issueBtn);
-      });
-    });
-    $('#btnAssignmentSaveSorter')?.addEventListener('click', event => saveAssignmentSorter(event.currentTarget));
     $('#btnAssignmentDemo')?.addEventListener('click', event => seedAssignmentDemo(event.currentTarget));
-    $('#btnAssignmentRefresh')?.addEventListener('click', loadAssignment);
-    $('#btnAssignmentReset')?.addEventListener('click', event => resetAssignment(event.currentTarget));
+    $('#btnAssignmentRefresh')?.addEventListener('click', event => requestParkingRefresh('assignment_button', event.currentTarget));
     $('#btnAssignmentAddOrder')?.addEventListener('click', event => addAssignmentOrder(event.currentTarget));
     importButton?.addEventListener('click', () => importInput?.click());
     importInput?.addEventListener('change', async () => {
@@ -5476,13 +6713,14 @@
     assignmentTab?.addEventListener('click', event => {
       const target = event.target.closest('[data-assignment-action]');
       if (!target) return;
+      if (target.dataset.assignmentAction === 'enqueue-candidate') {
+        enqueueParkingCandidate(target.dataset.sourceKey, target);
+        return;
+      }
       const id = target.dataset.id;
       if (!id) return;
-      if (target.dataset.assignmentAction === 'complete') completeAssignmentOrder(id, target);
       if (target.dataset.assignmentAction === 'release') releaseAssignmentOrder(id, target);
       if (target.dataset.assignmentAction === 'enqueue') updateAssignmentQueue(id, 'enqueue', null, target);
-      if (target.dataset.assignmentAction === 'dequeue') updateAssignmentQueue(id, 'dequeue', null, target);
-      if (target.dataset.assignmentAction === 'print') printAssignmentOrder(id);
       if (target.dataset.assignmentAction === 'queue-up' || target.dataset.assignmentAction === 'queue-down') {
         const order = state.assignment.orders.find(item => item.id === id);
         if (!order) return;
@@ -5491,43 +6729,9 @@
       }
     });
 
-    assignmentTab?.addEventListener('dragstart', event => {
-      const card = event.target.closest('[data-assignment-order-id][draggable="true"]');
-      if (!card || !event.dataTransfer) return;
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', card.dataset.assignmentOrderId || '');
-      card.classList.add('assignment-order-card--dragging');
-    });
-    assignmentTab?.addEventListener('dragend', event => {
-      event.target.closest('[data-assignment-order-id]')?.classList.remove('assignment-order-card--dragging');
-      queueList?.classList.remove('assignment-list--dragover');
-    });
-    queueList?.addEventListener('dragover', event => {
-      event.preventDefault();
-      queueList.classList.add('assignment-list--dragover');
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    });
-    queueList?.addEventListener('dragleave', event => {
-      if (!queueList.contains(event.relatedTarget)) queueList.classList.remove('assignment-list--dragover');
-    });
-    queueList?.addEventListener('drop', async event => {
-      event.preventDefault();
-      queueList.classList.remove('assignment-list--dragover');
-      const id = event.dataTransfer?.getData('text/plain') || '';
-      const order = state.assignment.orders.find(item => item.id === id);
-      if (!order) return;
-      const targetCard = event.target.closest('[data-assignment-order-id]');
-      const targetId = targetCard?.dataset.assignmentOrderId || '';
-      if (order.status !== 'queued' && !(await updateAssignmentQueue(id, 'enqueue'))) return;
-      const targetPosition = state.assignment.orders.find(item => item.id === targetId)?.queuePosition;
-      if (targetId && targetId !== id && targetPosition) {
-        await updateAssignmentQueue(id, 'move', targetPosition);
-      }
-    });
-
     const assignmentTabBtn = document.querySelector('[data-tab="assignment"]');
     assignmentTabBtn?.addEventListener('click', () => {
-      setTimeout(loadAssignment, 50);
+      setTimeout(() => Promise.allSettled([loadAssignment(), loadParkingState()]), 50);
     });
   }
 
@@ -5544,7 +6748,7 @@
     slider.addEventListener('input', () => {
       state.gridColumns = parseInt(slider.value);
       label.textContent = `${state.gridColumns} ${t('gridColumnsSuffix')}`;
-      localStorage.setItem(STORAGE.GRID_COLUMNS, state.gridColumns);
+      safeSetLocalStorage(STORAGE.GRID_COLUMNS, state.gridColumns);
       const grid = $('#ptlGrid');
       if (grid) grid.style.setProperty('--dashboard-columns', state.gridColumns);
     });
@@ -5559,7 +6763,7 @@
 
     toggle.addEventListener('change', () => {
       state.autoRefresh = toggle.checked;
-      localStorage.setItem(STORAGE.AUTO_REFRESH, state.autoRefresh);
+      safeSetLocalStorage(STORAGE.AUTO_REFRESH, state.autoRefresh);
       if (state.autoRefresh) {
         startAutoRefresh();
         clientLog('info', 'auto_refresh_enabled', { intervalMinutes: state.refreshInterval });
@@ -5578,9 +6782,17 @@
     stopAutoRefresh();
     const intervalMs = state.refreshInterval * 60 * 1000;
     autoRefreshTimerId = setInterval(() => {
-      refreshDashboardData();
+      requestDashboardRefresh('auto_timer');
     }, intervalMs);
     updateAutoRefreshTimerDisplay();
+  }
+
+  function startParkingAutoRefresh() {
+    if (parkingAutoRefreshTimerId) clearInterval(parkingAutoRefreshTimerId);
+    parkingAutoRefreshTimerId = setInterval(() => {
+      if (!appReady || !isServerMode() || !state.authToken) return;
+      requestParkingRefresh('parking_minute_timer');
+    }, PARKING_AUTO_REFRESH_MS);
   }
 
   function stopAutoRefresh() {
@@ -5603,13 +6815,43 @@
   // ============================================
   // Dashboard: Refresh Data (Mock + Real)
   // ============================================
-  async function refreshDashboardData() {
+  function requestDashboardRefresh(reason = 'unknown') {
+    dashboardRefreshRequested = true;
+    if (dashboardRefreshRequestedReason !== 'assignment_issue') {
+      dashboardRefreshRequestedReason = reason;
+    }
+    if (!appReady) return Promise.resolve(false);
+    if (dashboardRefreshRequestPromise) return dashboardRefreshRequestPromise;
+
+    dashboardRefreshRequestRunning = true;
+    const run = (async () => {
+      try {
+        while (dashboardRefreshRequested) {
+          const requestedReason = dashboardRefreshRequestedReason || 'unknown';
+          dashboardRefreshRequested = false;
+          dashboardRefreshRequestedReason = null;
+          await refreshDashboardData(requestedReason);
+        }
+        return true;
+      } finally {
+        dashboardRefreshRequestRunning = false;
+        if (dashboardRefreshRequestPromise === run) dashboardRefreshRequestPromise = null;
+      }
+    })();
+    dashboardRefreshRequestPromise = run;
+    return run;
+  }
+
+  async function refreshDashboardData(triggerReason = 'unknown') {
     const statusLabel = $('#dashboardStatus');
     if (dashboardRefreshInFlight) {
       clientLog('warn', 'dashboard_refresh_skipped_busy', { ptlCount: state.ptlList.length });
       showToast(t('dashboardRefreshBusy'), 'info');
       return;
     }
+
+    dashboardRefreshMeta.lastAttemptAt = new Date().toISOString();
+    setDashboardRefreshOutcome('running', triggerReason);
 
     const configuredPtlList = state.ptlList.slice();
     const blockedPtlTargets = getBlockedMonitoringPtls();
@@ -5620,6 +6862,7 @@
       clientLog('warn', 'dashboard_refresh_skipped_empty_ptl_list');
       if (statusLabel) statusLabel.textContent = t('emptyDashboardHint');
       showToast(t('emptyDashboardHint'), 'error');
+      setDashboardRefreshOutcome('failed', 'empty_ptl_list');
       return;
     }
 
@@ -5629,18 +6872,24 @@
         ptlCount: ptlListSnapshot.length,
         reason: authBlock.reason,
         auth: authBlock.info,
+        triggerReason,
       });
       if (statusLabel) statusLabel.textContent = authBlock.status;
       showToast(authBlock.toast, 'error');
+      setDashboardRefreshOutcome('auth', authBlock.reason);
       return;
     }
+    const refreshContext = {
+      ffmCenterCode: String(state.ffmCenter || '').trim().toUpperCase(),
+      authToken: state.authToken,
+    };
 
     dashboardRefreshInFlight = true;
     if (statusLabel) statusLabel.textContent = '...';
     const startedAt = Date.now();
     const refreshRunId = `${startedAt}-${Math.random().toString(36).slice(2, 8)}`;
     const oldData = JSON.parse(JSON.stringify(state.dashboardData));
-    const nextData = JSON.parse(JSON.stringify(state.dashboardData || {}));
+    const nextData = {};
     let sourceMode = 'full_scan';
     let statusIndex = null;
     let statusIndexError = null;
@@ -5649,7 +6898,7 @@
     let showStationsInfoByPTL = new Map();
 
     try {
-      statusIndex = await fetchShowStationsStatusIndex();
+      statusIndex = await fetchShowStationsStatusIndex(refreshContext);
       if (!statusIndex.candidates.length) {
         throw new Error('Show Stations returned no PTL candidates');
       }
@@ -5659,8 +6908,7 @@
       const activeSet = new Set(activeFromShowStations);
       showStationsInfoByPTL = new Map(statusIndex.candidates.map(item => [item.ptl, item]));
       inferredEmptyFromShowStations = monitoredPtlList.filter(ptl => {
-        const previous = oldData[ptl];
-        return previous && ['active', 'idle'].includes(previous.status) && !activeSet.has(ptl);
+        return !activeSet.has(ptl);
       });
       ptlListSnapshot = Array.from(new Set([
         ...inferredEmptyFromShowStations,
@@ -5683,7 +6931,7 @@
     } catch (err) {
       statusIndexError = err;
       if (isSisuAuthorizationError(err)) {
-        if (Number(err.httpStatus) === 401) clearAuthToken();
+        if (Number(err.httpStatus) === 401) clearAuthToken('authBridgeTokenRejectedStatus');
         clientLog('warn', 'dashboard_refresh_stopped_auth', {
           refreshRunId,
           phase: 'show_stations',
@@ -5692,6 +6940,7 @@
         });
         if (statusLabel) statusLabel.textContent = t('authDeniedShort');
         showToast(t('authDeniedShort'), 'error');
+        setDashboardRefreshOutcome('auth', `show_stations_${err.httpStatus || 'denied'}`);
         dashboardRefreshInFlight = false;
         dashboardRefreshState = null;
         return;
@@ -5749,6 +6998,7 @@
       tokenLooksValid: Boolean(normalizeAuthToken(state.authToken)),
       auth: getAuthTokenInfo(state.authToken),
       serverMode: isServerMode(),
+      triggerReason,
     });
 
     const errorSamples = [];
@@ -5788,14 +7038,13 @@
       }
 
       state.dashboardData = JSON.parse(JSON.stringify(nextData));
-      localStorage.setItem(STORAGE.DASHBOARD_DATA, JSON.stringify(state.dashboardData));
+      if (!isServerMode()) safeSetLocalJSON(STORAGE.DASHBOARD_DATA, state.dashboardData);
       const blockedResult = reconcileBlockedReadinessClient({ persist: false, notify: true });
       if (blockedResult.changed) renderBlockedTable();
       renderDashboard();
       updateProgressLabel();
 
       if (isServerMode() && (forceServer || processedCount - lastServerPersistAt >= 10)) {
-        syncToServer(STORAGE.DASHBOARD_DATA, state.dashboardData);
         lastServerPersistAt = processedCount;
         clientLog('info', 'dashboard_refresh_progress', {
           refreshRunId,
@@ -5814,7 +7063,7 @@
     try {
       const processPTL = async (ptl) => {
         if (fatalAuthError) return;
-        const previousBeforeCheck = nextData[ptl] ? JSON.parse(JSON.stringify(nextData[ptl])) : null;
+        const previousBeforeCheck = oldData[ptl] ? JSON.parse(JSON.stringify(oldData[ptl])) : null;
         const checkStartedAt = new Date().toISOString();
         const checkStartedMs = Date.now();
         dashboardCheckProgress[ptl] = {
@@ -5827,8 +7076,11 @@
         try {
           const rawData = inferredEmptySet.has(ptl)
             ? makeShowStationsMissingPTLEmpty(ptl, previousBeforeCheck, showStationsInfoByPTL.get(ptl), refreshRunId)
-            : await fetchPTLData(ptl);
-          const data = enrichPTLDataWithContinuity(previousBeforeCheck, rawData);
+            : await fetchPTLData(ptl, refreshContext);
+          const data = {
+            ...enrichPTLDataWithContinuity(previousBeforeCheck, rawData),
+            sourceCenterCode: refreshContext.ffmCenterCode,
+          };
           nextData[ptl] = data;
           successfulPtls.add(ptl);
           successCount++;
@@ -5847,8 +7099,8 @@
             finishedAt: checkFinishedAt,
             durationMs: Date.now() - checkStartedMs,
           });
-          logPTLCheckHistory(checkRecord);
-          createRunnerTaskFromTransition(ptl, previousBeforeCheck, data, refreshRunId);
+          logPTLCheckHistory(checkRecord, pendingCheckHistoryRecords);
+          if (!isServerMode()) createRunnerTaskFromTransition(ptl, previousBeforeCheck, data, refreshRunId);
         } catch (err) {
           const message = err.message || 'Fetch failed';
           const isAuthError = isSisuAuthorizationError(err);
@@ -5868,7 +7120,7 @@
             finishedAt: new Date().toISOString(),
           };
           const failedAt = new Date().toISOString();
-          const previous = nextData[ptl];
+          const previous = previousBeforeCheck;
           if (previous && previous.status !== 'error') {
             nextData[ptl] = {
               ...previous,
@@ -5894,7 +7146,7 @@
             finishedAt: failedAt,
             durationMs: Date.now() - checkStartedMs,
           });
-          logPTLCheckHistory(checkRecord);
+          logPTLCheckHistory(checkRecord, pendingCheckHistoryRecords);
         }
 
         processedCount++;
@@ -5916,14 +7168,23 @@
           await processPTL(ptl);
         }
       });
-      await Promise.all(workers);
+      const workerResults = await Promise.allSettled(workers);
+      const rejectedWorker = workerResults.find(result => result.status === 'rejected');
+      if (rejectedWorker) {
+        throw rejectedWorker.reason instanceof Error
+          ? rejectedWorker.reason
+          : new Error(String(rejectedWorker.reason || 'Dashboard worker failed'));
+      }
+      await flushPendingCheckHistoryRecords({ refreshRunId });
 
       if (fatalAuthError) {
-        if (Number(fatalAuthError.httpStatus) === 401) clearAuthToken();
+        if (Number(fatalAuthError.httpStatus) === 401) clearAuthToken('authBridgeTokenRejectedStatus');
+        state.dashboardData = oldData;
         renderDashboardCheckMap();
         renderDashboard();
         if (statusLabel) statusLabel.textContent = t('authDeniedShort');
         showToast(t('authDeniedShort'), 'error');
+        setDashboardRefreshOutcome('auth', `ptl_detail_${fatalAuthError.httpStatus || 'denied'}`);
         return;
       }
 
@@ -5941,6 +7202,7 @@
           samples: errorSamples,
         });
         showToast(t('dashboardAllFailedPreserved'), 'error');
+        setDashboardRefreshOutcome('failed', 'all_ptl_checks_failed');
         return;
       }
 
@@ -5948,9 +7210,8 @@
 
       // Detect and log PTL changes
       detectPTLChanges(oldData, state.dashboardData);
-      logDashboardSnapshots(state.dashboardData, refreshRunId);
 
-      localStorage.setItem(STORAGE.DASHBOARD_DATA, JSON.stringify(state.dashboardData));
+      if (!isServerMode()) safeSetLocalJSON(STORAGE.DASHBOARD_DATA, state.dashboardData);
       reconcileBlockedReadinessClient({ persist: false, notify: true });
       let autoClosedCount = 0;
       if (isServerMode()) {
@@ -5966,8 +7227,11 @@
             refreshRunId,
             message: err.message,
           });
-          syncToServer(STORAGE.DASHBOARD_DATA, state.dashboardData);
-          autoClosedCount = closeBlockedAfterDashboardChecks(successfulPtls, refreshRunId).closed.length;
+          state.dashboardData = oldData;
+          renderDashboard();
+          showToast(t('dashboardAllFailedPreserved'), 'error');
+          setDashboardRefreshOutcome('failed', 'server_finalize_failed');
+          return;
         }
       } else {
         autoClosedCount = closeBlockedAfterDashboardChecks(successfulPtls, refreshRunId).closed.length;
@@ -5995,52 +7259,30 @@
       const refreshMessage = errorCount ? `Оновлено ${successCount}, помилок ${errorCount}` : `Оновлено ${successCount} PTL`;
       const closedMessage = autoClosedCount ? ` · ${t('toastBlockedAutoClosed')}: ${autoClosedCount}` : '';
       showToast(`${refreshMessage}${closedMessage}`, errorCount ? 'error' : 'success');
+      setDashboardRefreshOutcome(
+        errorCount ? 'partial' : 'success',
+        errorCount ? 'partial_errors' : null,
+        { successful: errorCount === 0 }
+      );
+      void refreshOpenQuadrantCard();
+    } catch (err) {
+      const message = err?.message || String(err);
+      clientLog('error', 'dashboard_refresh_crashed', {
+        refreshRunId,
+        message,
+        processedCount,
+        successCount,
+        errorCount,
+        durationMs: Date.now() - startedAt,
+      });
+      if (statusLabel) statusLabel.textContent = `${t('dashboardErrors')}: ${formatShortErrorMessage(message)}`;
+      showToast(formatShortErrorMessage(message), 'error');
+      setDashboardRefreshOutcome('failed', 'unexpected_refresh_error');
     } finally {
+      await flushPendingCheckHistoryRecords({ refreshRunId });
       dashboardRefreshInFlight = false;
       dashboardRefreshState = null;
-    }
-  }
-
-  function logDashboardSnapshots(dashboardData, refreshRunId) {
-    const timestamp = new Date().toISOString();
-    const records = Object.values(dashboardData)
-      .filter(data => data && data.status !== 'error' && !data.stale)
-      .map(data => ({
-        id: generateId(),
-        timestamp,
-        refreshRunId: refreshRunId || null,
-        ptl: data.ptl || null,
-        qu: data.qu || null,
-        status: data.status || null,
-        total: data.total ?? null,
-        sorted: data.sorted ?? null,
-        totalContainers: data.totalContainers ?? null,
-        sortedContainers: data.sortedContainers ?? null,
-        totalOrders: data.totalOrders ?? null,
-        assignedWalls: data.assignedWalls ?? null,
-        allContainersInSorting: data.allContainersInSorting ?? null,
-        packingDateStatus: data.packingDateStatus || null,
-        containerStatusCounts: data.containerStatusCounts || null,
-        parkingCode: data.parkingCode || null,
-        msd: data.msd || null,
-        lastActivity: data.lastActivity || null,
-        fetchedAt: data.fetchedAt || timestamp,
-        users: data.users || [],
-        rawUsers: data.rawUsers || null,
-        raw: data.raw || null,
-      }));
-
-    if (!records.length) return;
-
-    if (isServerMode()) {
-      fetch('/api/history/snapshots', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(records),
-      }).catch(err => {
-        console.warn('[HISTORY] snapshot push error:', err.message);
-        clientLog('error', 'snapshot_push_failed', { count: records.length, message: err.message });
-      });
+      renderDashboardFreshness();
     }
   }
 
@@ -6082,16 +7324,18 @@
   }
 
   /** Attempt real fetch — uses CORS proxy in server mode */
-  async function fetchPTLData(ptlName) {
+  async function fetchPTLData(ptlName, context = {}) {
     const url = buildAPIURL(ptlName);
+    const ffmCenterCode = String(context.ffmCenterCode || state.ffmCenter || '').trim().toUpperCase();
+    const authToken = context.authToken || state.authToken;
     let response;
 
     if (isServerMode()) {
       response = await fetch('/proxy?url=' + encodeURIComponent(url), {
-        headers: buildSisuProxyHeaders()
+        headers: buildSisuProxyHeaders(authToken, ffmCenterCode)
       });
     } else {
-      response = await fetch(url, buildSisuDirectFetchOptions());
+      response = await fetch(url, buildSisuDirectFetchOptions(authToken, ffmCenterCode));
     }
 
     if (!response.ok) {
@@ -6149,25 +7393,21 @@
         warnInvalidAuthToken(statusEl);
         return;
       }
-      if (!typedToken) {
-        clearAuthToken();
-      }
     }
     if (ffmInput) {
       state.ffmCenter = ffmInput.value.trim() || 'ZARAPOL';
-      localStorage.setItem(STORAGE.FFM_CENTER, state.ffmCenter);
+      safeSetLocalStorage(STORAGE.FFM_CENTER, state.ffmCenter);
     }
     if (apiInput) {
       state.apiTemplate = apiInput.value.trim() || DEFAULT_API_TEMPLATE;
       if (!state.apiTemplate.includes('{PTL}')) state.apiTemplate = DEFAULT_API_TEMPLATE;
-      localStorage.setItem(STORAGE.API_TEMPLATE, state.apiTemplate);
+      safeSetLocalStorage(STORAGE.API_TEMPLATE, state.apiTemplate);
       apiInput.value = state.apiTemplate;
     }
 
-    const ptl = state.ptlList[0] || 'PTL001A';
     if (!state.authToken) {
       if (statusEl) statusEl.textContent = t('apiNoBearerStatus');
-      clientLog('warn', 'api_test_skipped_no_token', { ptl, serverMode: isServerMode() });
+      clientLog('warn', 'api_test_skipped_no_token', { serverMode: isServerMode() });
       showToast(t('apiNoBearerToast'), 'error');
       return;
     }
@@ -6175,7 +7415,6 @@
     if (authBlock.blocked) {
       if (statusEl) statusEl.textContent = authBlock.status;
       clientLog('warn', 'api_test_skipped_auth', {
-        ptl,
         reason: authBlock.reason,
         auth: authBlock.info,
         serverMode: isServerMode(),
@@ -6185,10 +7424,9 @@
     }
 
     if (btn) btn.disabled = true;
-    if (statusEl) statusEl.textContent = `${t('apiTesting')} ${ptl}...`;
+    if (statusEl) statusEl.textContent = `${t('apiTesting')} PTL...`;
     clientLog('info', 'api_test_start', {
-      ptl,
-      apiTemplate: state.apiTemplate,
+      statusApi: buildPTLStatusURL(),
       ffmCenter: state.ffmCenter,
       hasAuthToken: Boolean(state.authToken),
       tokenLooksValid: Boolean(normalizeAuthToken(state.authToken)),
@@ -6196,26 +7434,21 @@
       serverMode: isServerMode(),
     });
     try {
-      const data = await fetchPTLData(ptl);
+      const data = await fetchShowStationsStatusIndex();
       if (statusEl) {
-        const users = data.users && data.users.length ? data.users.join(', ') : '—';
-        const containers = data.sortedContainers != null || data.totalContainers != null
-          ? `, ${t('containersShort')}=${data.sortedContainers ?? '—'}/${data.totalContainers ?? '—'}`
-          : '';
-        statusEl.textContent = `OK ${ptl}: status=${data.status || '—'}, QU=${data.qu || '—'}, qty=${data.sorted ?? '—'}/${data.total ?? '—'}${containers}, users=${users}`;
+        statusEl.textContent = `OK: ${data.ptls.length} active PTL · ${data.candidates.length} total`;
       }
       clientLog('info', 'api_test_success', {
-        ptl,
-        status: data.status,
-        qu: data.qu,
-        users: data.users || [],
-        hasMsd: Boolean(data.msd),
+        activeCount: data.ptls.length,
+        candidateCount: data.candidates.length,
+        statusCounts: data.statusCounts,
+        contract: data.contract || 'generic',
       });
       showToast(t('apiSuccessToast'), 'success');
     } catch (err) {
       const msg = err.message || 'Unknown API error';
-      if (statusEl) statusEl.textContent = `${t('apiErrorPrefix')}${ptl}: ${msg}`;
-      clientLog('error', 'api_test_failed', { ptl, message: msg, apiTemplate: state.apiTemplate, ffmCenter: state.ffmCenter });
+      if (statusEl) statusEl.textContent = `${t('apiErrorPrefix')}${msg}`;
+      clientLog('error', 'api_test_failed', { message: msg, statusApi: buildPTLStatusURL(), ffmCenter: state.ffmCenter });
       showToast(t('apiErrorPrefix') + msg, 'error');
     } finally {
       if (btn) btn.disabled = false;
@@ -6240,7 +7473,7 @@
       const msd = normalizeDate(msdRaw);
       
       const lastActivityRaw = firstDefined(data.lastEntryStateUpdate, data.lastMovementDate, data.lastUpdateDate, data.lastUserUpdateDate, data.updatedAt);
-      const lastActivity = normalizeDate(lastActivityRaw) || new Date().toISOString();
+      const lastActivity = normalizeDate(lastActivityRaw);
 
       let status = 'empty';
       const apiStatus = (data.sortingStationStatus || '').toUpperCase();
@@ -6277,7 +7510,7 @@
         containers,
         containerStatusCounts: countPTLContainerStatuses(containers),
         status: status,
-        lastActivity: lastActivity,
+        lastActivity: status === 'empty' ? null : lastActivity,
         fetchedAt: new Date().toISOString(),
         users: users,
         rawUsers: data.users || data.sorters || data.operators || null,
@@ -6319,7 +7552,7 @@
       total: total,
       sorted: sorted,
       status: status,
-      lastActivity: new Date().toISOString(),
+      lastActivity: null,
       fetchedAt: new Date().toISOString(),
     };
   }
@@ -6498,6 +7731,7 @@
   function startMSDUpdater() {
     setInterval(() => {
       renderBlockedTable();
+      renderDashboardFreshness();
       // Also re-render dashboard cards for MSD color updates
       if (state.ptlList.length > 0 && Object.keys(state.dashboardData).length > 0) {
         renderDashboard();
@@ -6537,119 +7771,31 @@
     state.ptlList = ptlList;
     saveJSON(STORAGE.PTL_LIST, ptlList);
 
-    // 2. Generate 10 Blocked Entries
-    const blockedPTLs = [
-      { ptl: 'PTL001A', qty: 593, offsetHrs: 0.75, qu: 'QU0003643583' }, // Red (45m)
-      { ptl: 'PTL023A', qty: 241, offsetHrs: 1.5,  qu: 'QU0003643589' }, // Red (1.5h)
-      { ptl: 'PTL003A', qty: 112, offsetHrs: 2.5,  qu: 'QU0003644021' }, // Blue (2.5h)
-      { ptl: 'PTL015A', qty: 680, offsetHrs: 3.8,  qu: 'QU0003644025' }, // Blue (3.8h)
-      { ptl: 'PTL045A', qty: 310, offsetHrs: 5.0,  qu: 'QU0003645101' }, // Green (5h)
-      { ptl: 'PTL060A', qty: 125, offsetHrs: 8.5,  qu: 'QU0003645109' }, // Green (8.5h)
-      { ptl: 'PTL082A', qty: 95,  offsetHrs: 11.0, qu: 'QU0003646011' }, // Green (11h)
-      { ptl: 'PTL102A', qty: 450, offsetHrs: 14.0, qu: 'QU0003646025' }, // Neutral (14h)
-      { ptl: 'PTL115A', qty: 180, offsetHrs: 24.0, qu: 'QU0003647111' }, // Neutral (24h)
-      { ptl: 'PTL128A', qty: 520, offsetHrs: 36.0, qu: 'QU0003648000' }  // Neutral (36h)
-    ];
-
-    const now = Date.now();
-    const blockedEntries = blockedPTLs.map((item, idx) => {
-      const msdTime = new Date(now + item.offsetHrs * 3600 * 1000);
-      return {
-        id: 'mock-blocked-' + idx,
-        ptl: item.ptl,
-        qu: item.qu,
-        msd: msdTime.toISOString(),
-        qty: item.qty,
-        createdAt: new Date(now - idx * 60000).toISOString()
-      };
-    });
-
-    state.blocked = blockedEntries;
-    saveJSON(STORAGE.BLOCKED, blockedEntries);
-
-    // 3. Generate Dashboard Data (40 active sorting PTLs, including the 10 blocked ones)
-    const dashboardData = {};
-    
-    // Predetermine which PTLs are active.
-    const blockedPtlNames = blockedPTLs.map(b => b.ptl);
-    
-    // Choose 30 additional random PTLs from ptlList to be active
-    const availablePtlNames = ptlList.filter(name => !blockedPtlNames.includes(name));
-    const shuffled = [...availablePtlNames].sort(() => 0.5 - Math.random());
-    const activePtlNames = [...blockedPtlNames, ...shuffled.slice(0, 30)];
-
-    // Populate all 130 PTLs in dashboardData
-    ptlList.forEach(ptl => {
-      if (activePtlNames.includes(ptl)) {
-        const blockedMatch = blockedEntries.find(b => b.ptl === ptl);
-        if (blockedMatch) {
-          const total = blockedMatch.qty + Math.floor(Math.random() * 200) + 50;
-          const sorted = Math.floor(total * 0.4);
-          const activityAgo = Math.random() * 8 * 60000;
-          const lastActivity = new Date(now - activityAgo).toISOString();
-          
-          dashboardData[ptl] = {
-            ptl: ptl,
-            msd: blockedMatch.msd,
-            total: total,
-            sorted: sorted,
-            status: 'active',
-            lastActivity: lastActivity,
-            fetchedAt: new Date(now).toISOString()
-          };
-        } else {
-          const total = Math.floor(Math.random() * 600) + 100;
-          const sorted = Math.floor(Math.random() * total);
-          const msdOffset = (Math.random() * 18 + 1) * 3600 * 1000;
-          const msd = new Date(now + msdOffset).toISOString();
-          const activityAgo = Math.random() * 45 * 60000;
-          const lastActivity = new Date(now - activityAgo).toISOString();
-          const status = activityAgo > 30 * 60000 ? 'idle' : 'active';
-
-          dashboardData[ptl] = {
-            ptl: ptl,
-            msd: msd,
-            total: total,
-            sorted: sorted,
-            status: status,
-            lastActivity: lastActivity,
-            fetchedAt: new Date(now).toISOString()
-          };
-        }
-      } else {
-        dashboardData[ptl] = {
-          ptl: ptl,
-          msd: null,
-          total: null,
-          sorted: null,
-          status: 'empty',
-          lastActivity: null,
-          fetchedAt: new Date(now).toISOString()
-        };
-      }
-    });
-
-    state.dashboardData = dashboardData;
-    saveJSON(STORAGE.DASHBOARD_DATA, dashboardData);
-
-    localStorage.setItem('qulista_prepopulated', 'true');
+    // Operational current state must come only from the first live run.
+    state.dashboardData = {};
+    safeRemoveLocalStorage(STORAGE.DASHBOARD_DATA);
+    safeSetLocalStorage('qulista_prepopulated', 'true');
   }
 
   // ============================================
   // Init
   // ============================================
   async function init() {
+    initAuthBridge();
     // В серверному режимі — завантажуємо спільні дані з сервера
     if (isServerMode()) {
       const hasServerAccess = await ensureServerAccess();
       if (!hasServerAccess) return;
       await loadFromServer();
+      await loadParkingState();
+      safeRemoveLocalStorage(STORAGE.DASHBOARD_DATA);
       // state вже оновлено з сервера — не читаємо знову з localStorage
     } else {
       // Локальний режим (file://) — читаємо з localStorage
       state.blocked = normalizeBlockedEntriesClient(loadJSON(STORAGE.BLOCKED, state.blocked));
       state.ptlList = loadJSON(STORAGE.PTL_LIST, state.ptlList);
-      state.dashboardData = loadJSON(STORAGE.DASHBOARD_DATA, state.dashboardData);
+      state.dashboardData = {};
+      safeRemoveLocalStorage(STORAGE.DASHBOARD_DATA);
       state.runnerTasks = loadJSON(STORAGE.RUNNER_TASKS, state.runnerTasks);
       state.assignment = normalizeAssignmentStateClient(loadJSON(STORAGE.ASSIGNMENT, state.assignment));
       const staleDashboardReason = getStaleDashboardReason(state.dashboardData);
@@ -6658,8 +7804,6 @@
       }
       reconcileBlockedReadinessClient({ persist: true, notify: false });
     }
-    initAuthBridge();
-
     // Prepopulate тільки якщо немає жодних даних (ні на сервері, ні в localStorage)
     const hasData = state.blocked.length > 0 || state.ptlList.length > 0;
     if (!hasData) {
@@ -6683,9 +7827,10 @@
       langSelect.value = state.lang;
       langSelect.addEventListener('change', () => {
         state.lang = langSelect.value;
-        localStorage.setItem(STORAGE.LANG, state.lang);
+        safeSetLocalStorage(STORAGE.LANG, state.lang);
         translateUI();
         updateAutoRefreshTimerDisplay();
+        renderDashboardFreshness();
       });
     }
 
@@ -6697,7 +7842,8 @@
     if (refreshAllButton) {
       refreshAllButton.addEventListener('click', () => {
         clientLog('info', 'dashboard_refresh_button_clicked');
-        refreshDashboardData();
+        requestDashboardRefresh('manual_button');
+        requestParkingRefresh('manual_button');
       });
     }
 
@@ -6717,16 +7863,27 @@
     // Start periodic server sync for multi-user updates
     startServerSync();
 
-    // Show server banner if in server mode
-    initServerBanner();
+    // Show the server address inside Settings when running through the server
+    initServerConnectionSettings();
 
     // Init history tab
     initHistoryTab();
 
+    appReady = true;
+    startParkingAutoRefresh();
+
     // Автооновлення дашборду при запуску — якщо є токен і список PTL
-    if (isServerMode() && state.authToken && state.ptlList.length > 0) {
-      console.log('[INIT] Токен знайдено — автооновлення дашборду при запуску...');
-      setTimeout(() => refreshDashboardData(), 500); // невелика затримка після рендеру
+    if (isServerMode() && state.authToken) {
+      if (state.ptlList.length > 0) {
+        setTimeout(() => requestDashboardRefresh('startup'), 500);
+      }
+      setTimeout(() => requestParkingRefresh('startup'), 700);
+    } else if (dashboardRefreshRequested) {
+      setTimeout(() => requestDashboardRefresh(dashboardRefreshRequestedReason || 'queued'), 0);
+    }
+    if (parkingRefreshRequested && !state.authToken) {
+      parkingRefreshRequested = false;
+      parkingRefreshRequestedReason = null;
     }
 
     console.log('QuLISTA initialized ✓');
@@ -6734,55 +7891,533 @@
       console.log('🌐 Server mode — shared data enabled');
     }
     document.documentElement.dataset.qulistaReady = 'true';
+    if (isServerMode()) scheduleLegacyBrowserHistoryMigration();
   }
 
   // ============================================
   // History Tab
   // ============================================
+  const HISTORY_PAGE_SIZE = 50;
+  const HISTORY_STREAMS = {
+    notes: { endpoint: '/api/history/notes', storageKey: 'qulista_history_notes' },
+    blocked: { endpoint: '/api/history/blocked', storageKey: 'qulista_history_blocked' },
+    ptl: { endpoint: '/api/history/ptl', storageKey: 'qulista_history_ptl' },
+    checks: { endpoint: '/api/history/checks', storageKey: 'qulista_history_checks' },
+    sessions: { endpoint: '/api/history/sessions', storageKey: 'qulista_history_sessions' },
+    assignment: { endpoint: '/api/history/assignment', storageKey: null },
+  };
+  let historyPageIndex = 0;
+  let historyHasNextPage = false;
+  let historyRenderVersion = 0;
+  let historyLoadKey = null;
+  let historyLoadPromise = null;
+  let historyAbortController = null;
+  let historySearchTimer = null;
+  let historyCacheGeneration = 0;
+  const historyPageCache = new Map();
+
+  function isHistoryTabActive() {
+    const panel = $('#tab-history');
+    return Boolean(panel && !panel.hidden && panel.classList.contains('active'));
+  }
+
+  function updateHistoryPaginationControls() {
+    const previous = $('#btnHistoryPrev');
+    const next = $('#btnHistoryNext');
+    const label = $('#historyPageLabel');
+    if (previous) previous.disabled = historyPageIndex <= 0;
+    if (next) next.disabled = !historyHasNextPage;
+    if (label) label.textContent = `${t('historyPage')} ${historyPageIndex + 1}`;
+  }
+
+  function invalidateHistoryCache({ abortActive = false } = {}) {
+    historyPageCache.clear();
+    historyCacheGeneration++;
+    if (!abortActive) return;
+    historyAbortController?.abort();
+    historyAbortController = null;
+    historyLoadKey = null;
+    historyLoadPromise = null;
+  }
+
+  function historyStreamsForFilter(filterType) {
+    return filterType === 'all'
+      ? Object.keys(HISTORY_STREAMS)
+      : (HISTORY_STREAMS[filterType] ? [filterType] : Object.keys(HISTORY_STREAMS));
+  }
+
+  function emptyHistoryData() {
+    return Object.fromEntries(Object.keys(HISTORY_STREAMS).map(stream => [stream, []]));
+  }
+
+  function historyRecordMatchesSearch(record, searchQuery) {
+    if (!searchQuery) return true;
+    const text = [
+      record.ptl,
+      record.qu,
+      record.msd,
+      record.status,
+      record.result,
+      record.event,
+      record.error,
+      record.message,
+      record.apiMessage,
+      record.author,
+      record.target,
+      record.text,
+      record.note,
+      record.refId,
+      record.sorterPrz,
+      record.orderId,
+      record.action,
+      record.reason,
+      record.physicalPtl,
+      record.missingQty,
+      record.completedBy,
+      record.issueBy,
+      record.issueReason,
+      record.previousQu,
+      ...(Array.isArray(record.users) ? record.users : []),
+      ...(Array.isArray(record.previousUsers) ? record.previousUsers : []),
+    ].filter(Boolean).join(' ').toUpperCase();
+    return text.includes(searchQuery);
+  }
+
+  function localHistoryRecords(stream) {
+    if (stream === 'assignment') {
+      return normalizeAssignmentStateClient(loadJSON(STORAGE.ASSIGNMENT, state.assignment)).events || [];
+    }
+    return loadJSON(HISTORY_STREAMS[stream].storageKey, []);
+  }
+
+  function loadLocalHistoryPage(streams, searchQuery, offset) {
+    const data = emptyHistoryData();
+    let hasNext = false;
+    for (const stream of streams) {
+      const records = localHistoryRecords(stream)
+        .filter(record => historyRecordMatchesSearch(record, searchQuery))
+        .sort((a, b) => new Date(b.timestamp || b.createdAt || 0) - new Date(a.timestamp || a.createdAt || 0));
+      const page = records.slice(offset, offset + HISTORY_PAGE_SIZE + 1);
+      if (page.length > HISTORY_PAGE_SIZE) hasNext = true;
+      data[stream] = page.slice(0, HISTORY_PAGE_SIZE);
+    }
+    return { data, hasNext };
+  }
+
+  async function loadHistoryPage(filterType, searchQuery, { refresh = false } = {}) {
+    const streams = historyStreamsForFilter(filterType);
+    const offset = historyPageIndex * HISTORY_PAGE_SIZE;
+    const mode = isServerMode() ? 'server' : 'local';
+    const cacheKey = [mode, filterType, historyPageIndex, searchQuery].join('|');
+
+    if (historyLoadPromise && historyLoadKey === cacheKey) return historyLoadPromise;
+    if (!refresh && historyPageCache.has(cacheKey)) return historyPageCache.get(cacheKey);
+
+    if (historyLoadPromise && historyLoadKey !== cacheKey) historyAbortController?.abort();
+    const controller = new AbortController();
+    const cacheGeneration = historyCacheGeneration;
+    historyAbortController = controller;
+    historyLoadKey = cacheKey;
+
+    const promise = (async () => {
+      let page;
+      let cacheable = true;
+      if (!isServerMode()) {
+        page = loadLocalHistoryPage(streams, searchQuery, offset);
+      } else {
+        try {
+          const entries = await Promise.all(streams.map(async stream => {
+            const params = new URLSearchParams({
+              limit: String(HISTORY_PAGE_SIZE + 1),
+              offset: String(offset),
+            });
+            if (searchQuery) params.set('q', searchQuery);
+            const response = await fetch(`${HISTORY_STREAMS[stream].endpoint}?${params}`, {
+              cache: 'no-store',
+              signal: controller.signal,
+            });
+            if (!response.ok) throw new Error(`${HISTORY_STREAMS[stream].endpoint} ${response.status}`);
+            const records = await response.json();
+            if (!Array.isArray(records)) throw new Error(`${HISTORY_STREAMS[stream].endpoint} returned invalid history`);
+            return [stream, records];
+          }));
+          const data = emptyHistoryData();
+          let hasNext = false;
+          for (const [stream, records] of entries) {
+            if (records.length > HISTORY_PAGE_SIZE) hasNext = true;
+            data[stream] = records.slice(0, HISTORY_PAGE_SIZE);
+          }
+          page = { data, hasNext };
+        } catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          clientLog('error', 'history_page_load_failed', { message: error.message, filterType, page: historyPageIndex + 1 });
+          page = loadLocalHistoryPage(streams, searchQuery, offset);
+          cacheable = false;
+        }
+      }
+
+      if (cacheable && cacheGeneration === historyCacheGeneration) {
+        historyPageCache.set(cacheKey, page);
+        if (historyPageCache.size > 12) historyPageCache.delete(historyPageCache.keys().next().value);
+      }
+      return page;
+    })();
+
+    historyLoadPromise = promise;
+    try {
+      return await promise;
+    } finally {
+      if (historyLoadPromise === promise) {
+        historyLoadPromise = null;
+        historyLoadKey = null;
+        historyAbortController = null;
+      }
+    }
+  }
+
   function initHistoryTab() {
     const filterEl = $('#historyTypeFilter');
     const searchEl = $('#historySearch');
     const exportBtn = $('#btnExportHistory');
+    const refreshBtn = $('#btnRefreshHistory');
+    const previousBtn = $('#btnHistoryPrev');
+    const nextBtn = $('#btnHistoryNext');
     const noteAuthor = $('#historyNoteAuthor');
     const noteText = $('#historyNoteText');
     const addNoteBtn = $('#btnAddHistoryNote');
+    const quadrantLookupForm = $('#quadrantLookupForm');
     if (!filterEl) return;
 
     filterEl.addEventListener('change', () => {
+      historyPageIndex = 0;
+      historyHasNextPage = false;
       syncHistorySubtabs(filterEl.value);
+      renderHistory({ refresh: true });
+    });
+    searchEl?.addEventListener('input', () => {
+      clearTimeout(historySearchTimer);
+      historyPageIndex = 0;
+      historyHasNextPage = false;
+      historySearchTimer = setTimeout(() => renderHistory({ refresh: true }), 250);
+    });
+    exportBtn?.addEventListener('click', exportHistory);
+    refreshBtn?.addEventListener('click', () => {
+      invalidateHistoryCache({ abortActive: true });
+      renderHistory({ refresh: true });
+    });
+    previousBtn?.addEventListener('click', () => {
+      if (historyPageIndex <= 0) return;
+      historyPageIndex -= 1;
+      historyHasNextPage = false;
       renderHistory();
     });
-    searchEl?.addEventListener('input', renderHistory);
-    exportBtn?.addEventListener('click', exportHistory);
+    nextBtn?.addEventListener('click', () => {
+      if (!historyHasNextPage) return;
+      historyPageIndex += 1;
+      historyHasNextPage = false;
+      renderHistory();
+    });
     document.querySelectorAll('.history-subtab').forEach(btn => {
       btn.addEventListener('click', () => setHistoryFilter(btn.dataset.historyFilter || 'all'));
     });
     if (noteAuthor) {
       noteAuthor.value = localStorage.getItem(STORAGE.HISTORY_NOTE_AUTHOR) || '';
       noteAuthor.addEventListener('input', () => {
-        localStorage.setItem(STORAGE.HISTORY_NOTE_AUTHOR, noteAuthor.value.trim());
+        safeSetLocalStorage(STORAGE.HISTORY_NOTE_AUTHOR, noteAuthor.value.trim());
       });
     }
     addNoteBtn?.addEventListener('click', addHistoryNote);
     noteText?.addEventListener('keydown', event => {
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') addHistoryNote();
     });
+    quadrantLookupForm?.addEventListener('submit', event => {
+      event.preventDefault();
+      searchQuadrantCard();
+    });
 
-    // Load and render on first switch to history tab
-    const historyTabBtn = document.querySelector('[data-tab="history"]');
-    if (historyTabBtn) {
-      historyTabBtn.addEventListener('click', () => {
-        setTimeout(renderHistory, 50);
-      });
+    updateHistoryPaginationControls();
+  }
+
+  function quadrantStageLabel(stage) {
+    const labels = state.lang === 'pl' ? {
+      picking: 'Pickowanie', moving: 'Kontenery w drodze', parked: 'Zaparkowano', ready: 'Gotowy',
+      queued: 'W kolejce ręcznej', issued: 'Wydano sorterowi', sorting: 'Sortowanie na PTL',
+      blocked: 'Zablokowany', ready_for_resort: 'Gotowy do ponownego sortowania',
+      finished: 'Zakończono obserwacyjnie', completed_manual: 'Zakończono ręcznie', unknown: 'Nieznany',
+    } : {
+      picking: 'Пікується', moving: 'Контейнери їдуть', parked: 'Запарковано', ready: 'Готовий',
+      queued: 'У ручній черзі', issued: 'Видано сортеру', sorting: 'Сортується на PTL',
+      blocked: 'Заблоковано', ready_for_resort: 'Готовий до досортування',
+      finished: 'Завершено за спостереженням', completed_manual: 'Завершено вручну', unknown: 'Невідомо',
+    };
+    return labels[stage] || stage || labels.unknown;
+  }
+
+  function quadrantEventLabel(type) {
+    const labels = state.lang === 'pl' ? {
+      pk_baseline_observed: 'Pierwsza obserwacja PK po uruchomieniu',
+      pk_first_observed: 'Kwadrant pojawił się na PK',
+      pk_changed: 'Kwadrant zmienił PK',
+      container_picked: 'Kontener pobrany',
+      parked_containers_added: 'Nowe zaparkowane kontenery',
+      parking_phase_changed: 'Zmiana fazy PK',
+      picking_progress_changed: 'Zmiana postępu pickowania',
+      container_flow_changed: 'Zmiana drogi kontenerów',
+      candidate_ready: 'Kandydat gotowy', pk_left_runner: 'Kwadrant zniknął z Runnera',
+      queue_added_manual: 'Dodano ręcznie do kolejki', queue_moved_manual: 'Zmieniono pozycję kolejki',
+      queue_removed_manual: 'Usunięto z kolejki', issued_to_sorter: 'Wydano sorterowi',
+      assignment_released: 'Zwolniono wydanie', assignment_completed_manual: 'Zakończono ręcznie',
+      ptl_baseline_observed: 'Pierwsza obserwacja PTL po uruchomieniu',
+      ptl_first_observed: 'Sortowanie zauważone na PTL', sorting_progress_changed: 'Zmiana postępu sortowania',
+      sorting_users_changed: 'Zmiana sorterów na PTL', sorting_finished_observed: 'Zakończenie zaobserwowane',
+      msd_changed: 'Zmiana MSD', blocked_added: 'Dodano blokadę', blocked_updated: 'Zmieniono blokadę',
+      blocked_ready_for_resort: 'Kontenery dojechały', blocked_closed_auto: 'Blokada zamknięta automatycznie',
+      blocked_closed_manual: 'Blokada zamknięta ręcznie',
+    } : {
+      pk_baseline_observed: 'Перше спостереження PK після запуску',
+      pk_first_observed: 'Квадрант зʼявився на PK',
+      pk_changed: 'Квадрант змінив PK',
+      container_picked: 'Контейнер підібрано',
+      parked_containers_added: 'Додались запарковані контейнери',
+      parking_phase_changed: 'Змінилась фаза PK',
+      picking_progress_changed: 'Змінився прогрес пікування',
+      container_flow_changed: 'Змінився рух контейнерів',
+      candidate_ready: 'Кандидат готовий', pk_left_runner: 'Квадрант зник з Runner',
+      queue_added_manual: 'Додано вручну до черги', queue_moved_manual: 'Змінено місце в черзі',
+      queue_removed_manual: 'Прибрано з черги', issued_to_sorter: 'Видано сортеру',
+      assignment_released: 'Видачу звільнено', assignment_completed_manual: 'Завершено вручну',
+      ptl_baseline_observed: 'Перше спостереження PTL після запуску',
+      ptl_first_observed: 'Сортування помічено на PTL', sorting_progress_changed: 'Змінився прогрес сортування',
+      sorting_users_changed: 'Змінились сортери на PTL', sorting_finished_observed: 'Завершення зафіксовано',
+      msd_changed: 'Змінився MSD', blocked_added: 'Квадрант заблоковано', blocked_updated: 'Блокування змінено',
+      blocked_ready_for_resort: 'Контейнери доїхали', blocked_closed_auto: 'Блокування закрито автоматично',
+      blocked_closed_manual: 'Блокування закрито вручну',
+    };
+    return labels[type] || type || '—';
+  }
+
+  function quadrantEventDetails(event) {
+    const payload = event?.payload && typeof event.payload === 'object' ? event.payload : {};
+    const parts = [];
+    if (Array.isArray(payload.addedContainers) && payload.addedContainers.length) {
+      parts.push(`${t('quadrantCardContainers')}: ${payload.addedContainers.join(', ')}`);
+    }
+    if (payload.containerId) parts.push(String(payload.containerId));
+    if (payload.beforeCount != null || payload.afterCount != null) {
+      parts.push(`${payload.beforeCount ?? '—'} → ${payload.afterCount ?? '—'} / ${payload.totalContainers ?? '—'}`);
+    }
+    if (payload.from != null || payload.to != null) parts.push(`${payload.from ?? '—'} → ${payload.to ?? '—'}`);
+    if (payload.before && payload.after) {
+      const before = payload.before.sorted ?? payload.before.transit?.length ?? '—';
+      const after = payload.after.sorted ?? payload.after.transit?.length ?? '—';
+      parts.push(`${before} → ${after}`);
+    }
+    const detailLabels = state.lang === 'pl' ? {
+      fresh_checked_empty: 'świeża kontrola potwierdziła pusty PTL',
+      ptl_replaced_by_another_quadrant: 'PTL zajęty przez inny kwadrant',
+      clear_all: 'ręczne wyczyszczenie listy',
+    } : {
+      fresh_checked_empty: 'свіжа перевірка підтвердила порожній PTL',
+      ptl_replaced_by_another_quadrant: 'PTL зайняв інший квадрант',
+      clear_all: 'список очищено вручну',
+    };
+    if (payload.finishEvidence) parts.push(detailLabels[payload.finishEvidence] || String(payload.finishEvidence));
+    if (payload.reason) {
+      parts.push(detailLabels[payload.reason]
+        || (['missing_items', 'container_not_parked', 'container_missing'].includes(payload.reason)
+          ? blockedReasonLabel(payload.reason)
+          : String(payload.reason)));
+    }
+    if (payload.missingQty != null) parts.push(`${t('quadrantCardMissing')}: ${payload.missingQty}`);
+    if (event.timePrecision === 'interval' && event.intervalStartedAt) {
+      parts.push(`${formatDateTime(event.intervalStartedAt)} — ${formatDateTime(event.observedAt)}`);
+    } else if (event.occurredAt) {
+      const marker = event.timePrecision === 'source' ? t('quadrantCardSourceTime') : '≈';
+      parts.push(`${marker} ${formatDateTime(event.occurredAt)}`);
+    }
+    return parts.join(' · ');
+  }
+
+  function clearQuadrantCardDisplay(message = '', options = {}) {
+    const card = $('#quadrantCard');
+    const results = $('#quadrantLookupResults');
+    const status = $('#quadrantLookupStatus');
+    if (options.cancelPending !== false) quadrantCardRequestVersion++;
+    state.quadrantCardData = null;
+    if (card) {
+      card.hidden = true;
+      card.innerHTML = '';
+    }
+    if (results) results.innerHTML = '';
+    if (status) status.textContent = message;
+  }
+
+  function acceptQuadrantResponseRuntime(runtimeId, runtimeAtStart) {
+    const responseRuntimeId = String(runtimeId || '').trim();
+    if (!responseRuntimeId) return false;
+    if (runtimeAtStart && state.serverRuntimeId !== runtimeAtStart && responseRuntimeId !== state.serverRuntimeId) {
+      return false;
+    }
+    acceptServerRuntime(responseRuntimeId);
+    return state.serverRuntimeId === responseRuntimeId;
+  }
+
+  function renderQuadrantCard(data, options = {}) {
+    const card = $('#quadrantCard');
+    const status = $('#quadrantLookupStatus');
+    const results = $('#quadrantLookupResults');
+    if (!card) return;
+    const live = data?.live || {};
+    const parking = (live.parkingFresh ?? (live.fresh && Boolean(live.parking))) ? (live.parking || null) : null;
+    const ptl = (live.ptlFresh ?? (live.fresh && Boolean(live.ptl))) ? (live.ptl || null) : null;
+    const summary = data?.summary || {};
+    const containers = parking
+      ? `${parking.containersReady ?? 0}/${parking.containersTotal ?? '—'} · ${t('quadrantCardTransit')} ${parking.containersInTransit ?? 0} · ${t('quadrantCardWay')} ${parking.containersInWay ?? 0}`
+      : '—';
+    const sorters = Array.isArray(data?.sorters) ? data.sorters : [];
+    const sorterText = sorters.length
+      ? sorters.map(sorter => {
+        const login = sorter.poz || sorter.login || '—';
+        return sorter.rfid ? `${login} ↔ ${sorter.rfid}` : login;
+      }).join(' · ')
+      : '—';
+    const blocked = data?.blocked;
+    const timeline = Array.isArray(data?.timeline) ? data.timeline : [];
+    const durableBlockedStage = blocked ? (blocked.readyForResort ? 'ready_for_resort' : 'blocked') : null;
+    const stage = durableBlockedStage || (live.fresh ? live.stage : null) || summary.lastRecordedStage || 'unknown';
+    const displayPk = live.fresh ? (parking?.pc || '—') : (summary.pk || '—');
+    const displayPtl = live.fresh ? (ptl?.ptl || '—') : (summary.ptl || '—');
+    const displayMsd = live.fresh
+      ? (parking?.msd || ptl?.msd || null)
+      : (summary.msd || null);
+    state.quadrantCardData = data;
+    card.innerHTML = `
+      <div class="quadrant-card__header">
+        <div>
+          <h3 class="quadrant-card__title" id="quadrantCardTitle" tabindex="-1">${escapeHtml(data.qu || '')}</h3>
+          <div class="quadrant-card__freshness">${escapeHtml(live.fresh ? t('quadrantCardLive') : t('quadrantCardHistorical'))}</div>
+        </div>
+        <span class="history-badge ${live.fresh ? 'history-badge--ok' : 'history-badge--status'}">${escapeHtml(quadrantStageLabel(stage))}</span>
+      </div>
+      <div class="quadrant-card__summary">
+        <div class="quadrant-card__fact"><span>${escapeHtml(t('quadrantCardLastStage'))}</span><strong>${escapeHtml(quadrantStageLabel(stage))}</strong></div>
+        <div class="quadrant-card__fact"><span>PK</span><strong>${escapeHtml(displayPk)}</strong></div>
+        <div class="quadrant-card__fact"><span>PTL</span><strong>${escapeHtml(displayPtl)}</strong></div>
+        <div class="quadrant-card__fact"><span>MSD</span><strong>${escapeHtml(displayMsd ? formatDateTime(displayMsd) : '—')}</strong></div>
+        <div class="quadrant-card__fact"><span>${escapeHtml(t('quadrantCardContainers'))}</span><strong>${escapeHtml(containers)}</strong></div>
+      </div>
+      <div class="quadrant-card__people"><strong>${escapeHtml(t('quadrantCardSorters'))}:</strong> ${escapeHtml(sorterText)}</div>
+      ${blocked ? `<div class="quadrant-card__blocked"><strong>${escapeHtml(t('quadrantCardBlocked'))}:</strong> ${escapeHtml(blockedReasonLabel(blocked.reason))} · ${escapeHtml(blocked.physicalPtl || blocked.ptl || '—')}${blocked.readyForResort ? ` · ${escapeHtml(t('blockedReadyForResort'))}` : ''}</div>` : ''}
+      <h4>${escapeHtml(t('quadrantCardTimeline'))}</h4>
+      ${timeline.length ? `<ol class="quadrant-timeline">${timeline.map(event => {
+        const locations = [event.pk, event.ptl].filter(Boolean).join(' → ');
+        const actors = Array.from(new Set([event.poz, ...(event.actors || [])].filter(Boolean))).join(', ');
+        const details = quadrantEventDetails(event);
+        return `<li class="quadrant-timeline__item">
+          <div class="quadrant-timeline__meta">${escapeHtml(formatDateTime(event.observedAt))}${locations ? ` · ${escapeHtml(locations)}` : ''}</div>
+          <div class="quadrant-timeline__event">${escapeHtml(quadrantEventLabel(event.eventType))}</div>
+          <div class="quadrant-timeline__details">${actors ? `${escapeHtml(t('quadrantCardUsers'))}: ${escapeHtml(actors)}${details ? ' · ' : ''}` : ''}${escapeHtml(details)}</div>
+        </li>`;
+      }).join('')}</ol>` : `<div class="assignment-empty">${escapeHtml(t('quadrantCardNoTimeline'))}</div>`}
+    `;
+    card.hidden = false;
+    if (results) results.innerHTML = '';
+    if (status) status.textContent = '';
+    if (options.focus !== false) $('#quadrantCardTitle')?.focus();
+  }
+
+  async function openQuadrantCard(qu, options = {}) {
+    const normalized = String(qu || '').trim().toUpperCase().replace(/\s+/g, '');
+    const status = $('#quadrantLookupStatus');
+    const requestVersion = ++quadrantCardRequestVersion;
+    const runtimeAtStart = state.serverRuntimeId;
+    clearQuadrantCardDisplay(t('quadrantCardLoading'), { cancelPending: false });
+    if (status) status.textContent = t('quadrantCardLoading');
+    try {
+      const data = await fetchJSONOrThrow(`/api/quadrants/${encodeURIComponent(normalized)}`);
+      if (requestVersion !== quadrantCardRequestVersion
+        || !acceptQuadrantResponseRuntime(data.runtimeId, runtimeAtStart)) return;
+      renderQuadrantCard(data, options);
+    } catch (error) {
+      if (requestVersion !== quadrantCardRequestVersion) return;
+      clearQuadrantCardDisplay(error.httpStatus === 404 ? t('quadrantCardNoResults') : error.message);
+      clientLog('error', 'quadrant_card_load_failed', { message: error.message });
     }
   }
 
-  function setHistoryFilter(type) {
+  async function refreshOpenQuadrantCard() {
+    const qu = state.quadrantCardData?.qu;
+    if (!qu) return;
+    const requestVersion = ++quadrantCardRequestVersion;
+    const runtimeAtStart = state.serverRuntimeId;
+    try {
+      const data = await fetchJSONOrThrow(`/api/quadrants/${encodeURIComponent(qu)}`);
+      if (requestVersion !== quadrantCardRequestVersion
+        || !acceptQuadrantResponseRuntime(data.runtimeId, runtimeAtStart)) return;
+      renderQuadrantCard(data, { focus: false });
+    } catch (error) {
+      if (requestVersion !== quadrantCardRequestVersion) return;
+      clearQuadrantCardDisplay(error.httpStatus === 404 ? t('quadrantCardNoResults') : error.message);
+    }
+  }
+
+  async function searchQuadrantCard() {
+    const input = $('#quadrantLookupInput');
+    const results = $('#quadrantLookupResults');
+    const status = $('#quadrantLookupStatus');
+    const query = String(input?.value || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!query) {
+      input?.focus();
+      return;
+    }
+    const requestVersion = ++quadrantCardRequestVersion;
+    const runtimeAtStart = state.serverRuntimeId;
+    clearQuadrantCardDisplay(t('quadrantCardLoading'), { cancelPending: false });
+    if (/^QU\d{10}$/.test(query)) {
+      try {
+        const data = await fetchJSONOrThrow(`/api/quadrants/search?q=${encodeURIComponent(query)}&limit=5`);
+        if (requestVersion !== quadrantCardRequestVersion
+          || !acceptQuadrantResponseRuntime(data.runtimeId, runtimeAtStart)) return;
+        const exact = (Array.isArray(data.items) ? data.items : []).find(item => item.qu === query);
+        if (exact) await openQuadrantCard(exact.qu);
+        else clearQuadrantCardDisplay(t('quadrantCardNoResults'));
+      } catch (error) {
+        if (requestVersion !== quadrantCardRequestVersion) return;
+        clearQuadrantCardDisplay(error.message);
+        clientLog('error', 'quadrant_search_failed', { message: error.message });
+      }
+      return;
+    }
+    if (status) status.textContent = t('quadrantCardLoading');
+    try {
+      const data = await fetchJSONOrThrow(`/api/quadrants/search?q=${encodeURIComponent(query)}&limit=20`);
+      if (requestVersion !== quadrantCardRequestVersion
+        || !acceptQuadrantResponseRuntime(data.runtimeId, runtimeAtStart)) return;
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (status) status.textContent = items.length
+        ? t('quadrantCardResults').replace('{count}', items.length)
+        : t('quadrantCardNoResults');
+      if (results) {
+        results.innerHTML = items.map(item => `<button type="button" class="btn btn--secondary quadrant-lookup__result" data-quadrant-result="${escapeHtml(item.qu)}">${escapeHtml(item.qu)}</button>`).join('');
+        results.querySelectorAll('[data-quadrant-result]').forEach(button => {
+          button.addEventListener('click', () => openQuadrantCard(button.dataset.quadrantResult));
+        });
+      }
+    } catch (error) {
+      if (requestVersion !== quadrantCardRequestVersion) return;
+      if (status) status.textContent = error.message;
+      clientLog('error', 'quadrant_search_failed', { message: error.message });
+    }
+  }
+
+  function setHistoryFilter(type, { refresh = false } = {}) {
     const filter = $('#historyTypeFilter');
     const nextType = type || 'all';
     if (filter) filter.value = nextType;
+    historyPageIndex = 0;
+    historyHasNextPage = false;
     syncHistorySubtabs(nextType);
-    renderHistory();
+    renderHistory({ refresh });
   }
 
   function syncHistorySubtabs(type) {
@@ -6814,7 +8449,7 @@
       ptl: target.toUpperCase().startsWith('PTL') ? target.toUpperCase() : null,
       qu: target.toUpperCase().startsWith('QU') ? target.toUpperCase() : null,
     };
-    localStorage.setItem(STORAGE.HISTORY_NOTE_AUTHOR, payload.author);
+    safeSetLocalStorage(STORAGE.HISTORY_NOTE_AUTHOR, payload.author);
 
     try {
       if (isServerMode()) {
@@ -6826,19 +8461,21 @@
       } else {
         const notes = loadJSON('qulista_history_notes', []);
         notes.push(payload);
-        localStorage.setItem('qulista_history_notes', JSON.stringify(notes.slice(-5000)));
+        safeSetLocalJSON('qulista_history_notes', notes.slice(-500));
       }
       if (textEl) textEl.value = '';
       if (targetEl) targetEl.value = '';
       showToast(t('historyNoteSaved'), 'success');
-      setHistoryFilter('notes');
+      invalidateHistoryCache({ abortActive: true });
+      setHistoryFilter('notes', { refresh: true });
     } catch (err) {
       clientLog('error', 'history_note_save_failed', { message: err.message });
       showToast(err.message, 'error');
     }
   }
 
-  async function renderHistory() {
+  async function renderHistory({ refresh = false } = {}) {
+    if (!isHistoryTabActive()) return;
     const filterType = $('#historyTypeFilter')?.value || 'all';
     syncHistorySubtabs(filterType);
     const searchQuery = ($('#historySearch')?.value || '').trim().toUpperCase();
@@ -6851,75 +8488,31 @@
     const assignmentSection = $('#historyAssignmentSection');
     const emptyState = $('#historyEmpty');
 
-    // Load history data
-    let notesHistory, blockedHistory, ptlHistory, checksHistory, sessionsHistory, assignmentHistory;
-    if (isServerMode()) {
-      try {
-        [notesHistory, blockedHistory, ptlHistory, checksHistory, sessionsHistory, assignmentHistory] = await Promise.all([
-          fetch('/api/history/notes?limit=500', { cache: 'no-store' }).then(r => r.json()),
-          fetch('/api/history/blocked?limit=500', { cache: 'no-store' }).then(r => r.json()),
-          fetch('/api/history/ptl?limit=500', { cache: 'no-store' }).then(r => r.json()),
-          fetch('/api/history/checks?limit=1000', { cache: 'no-store' }).then(r => r.json()),
-          fetch('/api/history/sessions?limit=1000', { cache: 'no-store' }).then(r => r.json()),
-          fetch('/api/history/assignment?limit=1000', { cache: 'no-store' }).then(r => r.json()),
-        ]);
-      } catch {
-        notesHistory = loadJSON('qulista_history_notes', []);
-        blockedHistory = loadJSON('qulista_history_blocked', []);
-        ptlHistory = loadJSON('qulista_history_ptl', []);
-        checksHistory = loadJSON('qulista_history_checks', []);
-        sessionsHistory = loadJSON('qulista_history_sessions', []);
-        assignmentHistory = normalizeAssignmentStateClient(loadJSON(STORAGE.ASSIGNMENT, state.assignment)).events || [];
-      }
-    } else {
-      notesHistory = loadJSON('qulista_history_notes', []);
-      blockedHistory = loadJSON('qulista_history_blocked', []);
-      ptlHistory = loadJSON('qulista_history_ptl', []);
-      checksHistory = loadJSON('qulista_history_checks', []);
-      sessionsHistory = loadJSON('qulista_history_sessions', []);
-      assignmentHistory = normalizeAssignmentStateClient(loadJSON(STORAGE.ASSIGNMENT, state.assignment)).events || [];
-    }
+    const renderVersion = ++historyRenderVersion;
+    if (countLabel) countLabel.textContent = t('historyLoading');
+    updateHistoryPaginationControls();
 
-    const matchesSearch = (e) => {
-      if (!searchQuery) return true;
-      const text = [
-        e.ptl,
-        e.qu,
-        e.msd,
-        e.status,
-        e.result,
-        e.event,
-        e.error,
-        e.apiMessage,
-        e.author,
-        e.target,
-        e.text,
-        e.refId,
-        e.sorterPrz,
-        e.orderId,
-        e.action,
-        e.reason,
-        e.physicalPtl,
-        e.missingQty,
-        e.completedBy,
-        e.issueBy,
-        e.issueReason,
-        e.previousQu,
-        ...(Array.isArray(e.users) ? e.users : []),
-        ...(Array.isArray(e.previousUsers) ? e.previousUsers : []),
-      ].filter(Boolean).join(' ').toUpperCase();
-      return text.includes(searchQuery);
-    };
-
-    // Apply search filter
-    if (searchQuery) {
-      notesHistory = notesHistory.filter(matchesSearch);
-      blockedHistory = blockedHistory.filter(matchesSearch);
-      ptlHistory = ptlHistory.filter(matchesSearch);
-      checksHistory = checksHistory.filter(matchesSearch);
-      sessionsHistory = sessionsHistory.filter(matchesSearch);
-      assignmentHistory = assignmentHistory.filter(matchesSearch);
+    let page;
+    try {
+      page = await loadHistoryPage(filterType, searchQuery, { refresh });
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+      clientLog('error', 'history_render_failed', { message: error.message });
+      if (countLabel) countLabel.textContent = error.message;
+      return;
     }
+    if (renderVersion !== historyRenderVersion || !isHistoryTabActive()) return;
+
+    historyHasNextPage = page.hasNext;
+    updateHistoryPaginationControls();
+    let {
+      notes: notesHistory,
+      blocked: blockedHistory,
+      ptl: ptlHistory,
+      checks: checksHistory,
+      sessions: sessionsHistory,
+      assignment: assignmentHistory,
+    } = page.data;
 
     // Sort newest first
     notesHistory.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
@@ -6950,7 +8543,7 @@
       + (showChecks ? checksHistory.length : 0)
       + (showSessions ? sessionsHistory.length : 0)
       + (showAssignment ? assignmentHistory.length : 0);
-    if (countLabel) countLabel.textContent = `${totalCount} ${t('recordsCount')}`;
+    if (countLabel) countLabel.textContent = `${t('historyPage')} ${historyPageIndex + 1} · ${totalCount} ${t('recordsCount')}`;
 
     if (totalCount === 0 && emptyState) {
       emptyState.style.display = 'flex';
@@ -7224,14 +8817,14 @@
   }
 
   // ============================================
-  // Server Info Banner
+  // Server connection address in Settings
   // ============================================
-  async function initServerBanner() {
-    const banner = $('#serverBanner');
-    if (!banner) return;
+  async function initServerConnectionSettings() {
+    const section = $('#serverConnectionSettings');
+    if (!section) return;
 
     if (!isServerMode()) {
-      banner.style.display = 'none';
+      section.hidden = true;
       return;
     }
 
@@ -7247,33 +8840,28 @@
         serverURL = `${window.location.protocol}//${window.location.hostname}:${health.port}`;
       }
     } catch (err) {
-      console.warn('[BANNER] Failed to fetch server IP, falling back to window.location:', err.message);
+      console.warn('[SETTINGS] Failed to fetch server IP, falling back to window.location:', err.message);
     }
 
-    const titleEl = banner.querySelector('.server-banner__title');
-    if (titleEl) titleEl.textContent = isLocalServer ? t('serverLocalMode') : t('serverNetworkMode');
-    const textEl = banner.querySelector('.server-banner__text');
-    if (textEl?.firstChild) {
-      textEl.firstChild.textContent = (isLocalServer ? t('serverLocalDesc') : t('serverNetworkDesc')) + ' ';
-    }
+    const titleEl = $('#serverConnectionTitle');
+    if (titleEl) titleEl.textContent = `🌐 ${isLocalServer ? t('serverLocalMode') : t('serverNetworkMode')}`;
+    const labelEl = $('#serverConnectionLabel');
+    if (labelEl) labelEl.textContent = isLocalServer ? t('serverLocalDesc') : t('serverNetworkDesc');
     const urlEl = $('#serverURL');
     if (urlEl) urlEl.textContent = serverURL;
-    banner.dataset.serverUrl = serverURL;
+    section.dataset.serverUrl = serverURL;
 
-    // Show banner
-    banner.style.display = 'flex';
+    section.hidden = false;
 
-    // Hint
     const hint = $('#serverConnectedUsers');
     if (hint) hint.textContent = isLocalServer ? t('serverLocalHint') : t('serverNetworkHint');
 
-    // Copy button
     const copyBtn = $('#btnCopyURL');
+    if (copyBtn && !copyBtn.classList.contains('copied')) copyBtn.textContent = t('btnCopy');
     if (copyBtn && copyBtn.dataset.bound !== 'true') {
       copyBtn.dataset.bound = 'true';
-      copyBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const currentServerURL = banner.dataset.serverUrl || window.location.origin;
+      copyBtn.addEventListener('click', () => {
+        const currentServerURL = section.dataset.serverUrl || window.location.origin;
         navigator.clipboard.writeText(currentServerURL).then(() => {
           copyBtn.textContent = t('btnCopied');
           copyBtn.classList.add('copied');
@@ -7300,37 +8888,6 @@
             copyBtn.classList.remove('copied');
           }, 2000);
         });
-      });
-    }
-
-    // Close/collapse button
-    const closeBtn = $('#btnCloseBanner');
-    if (closeBtn && closeBtn.dataset.bound !== 'true') {
-      closeBtn.dataset.bound = 'true';
-      closeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        banner.classList.toggle('server-banner--mini');
-        if (banner.classList.contains('server-banner--mini')) {
-          closeBtn.textContent = '▼';
-          closeBtn.title = 'Розгорнути';
-        } else {
-          closeBtn.textContent = '✕';
-          closeBtn.title = 'Згорнути';
-        }
-      });
-    }
-
-    // Click on mini banner to expand
-    if (banner.dataset.bound !== 'true') {
-      banner.dataset.bound = 'true';
-      banner.addEventListener('click', () => {
-        if (banner.classList.contains('server-banner--mini')) {
-          banner.classList.remove('server-banner--mini');
-          if (closeBtn) {
-            closeBtn.textContent = '✕';
-            closeBtn.title = 'Згорнути';
-          }
-        }
       });
     }
   }

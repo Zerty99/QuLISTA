@@ -7,12 +7,19 @@
     "start": "node server.js --local",
     "start:network": "node server.js",
     "dev": "node server.js --local",
-    "check": "node --check server.js && node --check assignment-fsk.js && node --check blocked-status.js && node --check app.js",
-    "test": "node --test tests/*.test.js",
+    "v2:start": "node v2/server.js --local",
+    "v2:start:network": "node v2/server.js",
+    "v2:check": "node --check v2/server.js && node --check v2/domain/workflows.js && node --check v2/infrastructure/store.js && node --check v2/application/v1-import.js && node --check v2/application/workspace.js && node --check v2/http/create-app.js && node --check v2/public/app.js",
+    "v2:test": "node --test tests/v2-*.test.js",
+    "v2:test:ui": "playwright test -c playwright.v2.config.js",
+    "v2:verify": "npm run v2:check && npm run v2:test && npm run v2:test:ui",
+    "check": "node --check server.js && node --check assignment-fsk.js && node --check parking-data.js && node --check blocked-status.js && node --check history-store.js && node --check quadrant-lifecycle.js && node --check missing-skus.js && node --check app.js && node --check tools/sisu-capture-extension/service-worker.js && node --check tools/sisu-capture-extension/popup.js && node --check tools/sisu-capture-extension/capture-utils.mjs && node --check tools/sisu-capture-extension/auth-bridge-utils.js && node --check tools/sisu-capture-extension/auth-network-token.mjs && node --check tools/sisu-capture-extension/auth-bridge-content.js",
+    "test": "node --test tests/blocked-status.test.js tests/history-store.test.js tests/missing-skus.test.js tests/network-access-key.test.js tests/network-check.test.js tests/parking-data.test.js tests/quadrant-lifecycle.test.js tests/server-security.test.js tests/sisu-auth-bridge.test.js tests/sisu-capture.test.js",
     "test:ui": "playwright test",
     "verify": "npm run check && npm test && npm run test:ui"
   },
   "dependencies": {
+    "better-sqlite3": "12.11.1",
     "express": "^4.21.0"
   },
   "devDependencies": {
