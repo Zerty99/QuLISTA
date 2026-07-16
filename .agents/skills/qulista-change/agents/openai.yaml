@@ -1,0 +1,4 @@
+interface:
+  display_name: "QuLISTA Change"
+  short_description: "Safely change QuLISTA logic and contracts"
+  default_prompt: "Use $qulista-change to implement a focused QuLISTA change and run the right checks."

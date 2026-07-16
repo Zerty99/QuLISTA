@@ -21,13 +21,17 @@ _archive/
 _portable_temp/
 public-info/
 *.zip
+network-check-report*.txt
 
 # Local secrets and editor files
 .env
 .env.*
 !.env.example
 .agent/
-.agents/
+.agents/*
+!.agents/skills/
+!.agents/skills/**
+.codex-remote-attachments/
 secrets/
 *.pem
 *.key

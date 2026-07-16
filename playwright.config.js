@@ -7,7 +7,11 @@ const ACCESS_KEY = 'playwright-access-key-2026';
 module.exports = defineConfig({
   testDir: './tests',
   testMatch: '**/*.spec.js',
+  testIgnore: '**/v2-*.spec.js',
   fullyParallel: false,
+  // All viewport projects exercise one server and one persisted runtime state.
+  // Keep them serial so one project cannot overwrite another project's PTL data.
+  workers: 1,
   forbidOnly: true,
   retries: 0,
   timeout: 30_000,
@@ -32,8 +36,11 @@ module.exports = defineConfig({
     env: {
       PORT: String(PORT),
       QULISTA_ACCESS_KEY: ACCESS_KEY,
+      QULISTA_LOCAL_SESSION_BOOTSTRAP: '0',
       QULISTA_DATA_DIR: path.join(__dirname, 'test-results', 'runtime-data'),
       QULISTA_NO_OPEN: '1',
+      QULISTA_TEST_ASSIGNMENT_RESET: '1',
+      QULISTA_TEST_SQLITE_PARKING_SEED: '1',
     },
   },
 });

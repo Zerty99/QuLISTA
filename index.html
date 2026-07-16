@@ -6,25 +6,11 @@
   <title>QuLISTA — Перевірка квадрантів в сорт</title>
   <meta name="description" content="Система моніторингу PTL-сортирування і заблокованих квадрантів" />
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="style.css?v=13" />
+  <link rel="stylesheet" href="style.css?v=17" />
 </head>
 <body>
 
 <div class="app">
-
-  <!-- ============ SERVER INFO BANNER ============ -->
-  <div class="server-banner" id="serverBanner" style="display: none;">
-    <div class="server-banner__icon">🌐</div>
-    <div class="server-banner__content">
-      <div class="server-banner__title">Мережевий режим</div>
-      <div class="server-banner__text">
-        Посилання для інших: <strong id="serverURL" class="server-banner__url">—</strong>
-        <button class="btn btn--ghost btn--sm server-banner__copy" id="btnCopyURL" title="Копіювати">📋 Копіювати</button>
-      </div>
-      <div class="server-banner__hint" id="serverConnectedUsers"></div>
-    </div>
-    <button class="btn btn--ghost btn--icon server-banner__close" id="btnCloseBanner" title="Згорнути">✕</button>
-  </div>
 
   <!-- ============ HEADER ============ -->
   <header class="header">
@@ -97,6 +83,7 @@
         <div>
           <div class="panel__title">Дашборд PTL</div>
           <div class="panel__subtitle" id="dashboardStatus">Очікує налаштування</div>
+          <div class="dashboard-freshness" id="dashboardFreshness" role="status" aria-live="polite"></div>
         </div>
         <div class="flex gap-2">
           <button class="btn btn--primary btn--sm" id="btnRefreshAll">🔄 Оновити все</button>
@@ -157,12 +144,10 @@
         <div class="runner-toolbar">
           <select class="history-filter-select" id="runnerStatusFilter">
             <option value="open">До вивозу</option>
-            <option value="completed">Запарковані</option>
             <option value="issue">Проблеми</option>
             <option value="all">Усі</option>
           </select>
           <input type="text" class="history-search-input" id="runnerSearch" placeholder="Пошук PTL / QU / POZ..." />
-          <input type="text" class="history-search-input" id="runnerName" placeholder="Логін волранера" />
           <button class="btn btn--secondary btn--sm" id="btnRefreshRunner">Оновити</button>
         </div>
       </div>
@@ -185,44 +170,33 @@
       <div class="panel__header">
         <div>
           <div class="panel__title">Видача квадрантів</div>
-          <div class="panel__subtitle" id="assignmentStatus">0 замовлень · 0 сортерів</div>
+          <div class="panel__subtitle" id="assignmentStatus">0 оперативних квадрантів</div>
         </div>
         <div class="runner-toolbar">
           <button class="btn btn--primary btn--sm" id="btnAssignmentImport">Імпорт FSK</button>
           <input type="file" id="assignmentImportFile" accept=".json,.txt,application/json,text/plain" hidden />
           <button class="btn btn--secondary btn--sm" id="btnAssignmentRefresh">Оновити</button>
-          <button class="btn btn--ghost btn--sm" id="btnAssignmentReset">Скинути</button>
         </div>
       </div>
+
+      <div class="assignment-live-status" id="assignmentFreshness" role="status" aria-live="polite">Живі дані PK ще не отримані</div>
+      <ol class="assignment-flow" id="assignmentFlow" aria-label="Рух квадрантів"></ol>
 
       <div class="assignment-layout">
         <div class="assignment-kiosk">
           <div class="assignment-reader">
-            <label for="assignmentRefInput">REF ID сортера</label>
+            <label for="assignmentRefInput">4 цифри POZ</label>
             <div class="assignment-reader__row">
-              <input type="text" id="assignmentRefInput" autocomplete="off" placeholder="Піднесіть мітку або введіть REF..." />
+              <input type="text" id="assignmentRefInput" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="4946" aria-describedby="assignmentPozHint" />
               <button class="btn btn--primary" id="btnAssignmentIssue">Видати</button>
             </div>
-            <div class="assignment-reader__chips">
-              <button class="assignment-chip" data-ref="REF1001">REF1001</button>
-              <button class="assignment-chip" data-ref="REF1002">REF1002</button>
-              <button class="assignment-chip" data-ref="REF4040">REF4040</button>
-            </div>
-          </div>
-
-          <div class="assignment-register" id="assignmentRegister" hidden>
-            <div class="assignment-register__title">Новий сортер</div>
-            <div class="assignment-register__grid">
-              <input type="text" id="assignmentPrzInput" placeholder="PRZ / POZ" />
-              <input type="text" id="assignmentNameInput" placeholder="Імʼя (необовʼязково)" />
-              <button class="btn btn--primary btn--sm" id="btnAssignmentSaveSorter">Записати</button>
-            </div>
+            <div class="text-sm text-muted" id="assignmentPozHint">Введіть лише чотири цифри — префікс POZ додасться автоматично.</div>
           </div>
 
           <div class="assignment-result" id="assignmentResult">
-            <div class="assignment-result__eyebrow">Очікує REF ID</div>
-            <div class="assignment-result__title">Прикладіть мітку сортера</div>
-            <div class="assignment-result__text">Система перевірить базу сортерів і видасть найбільш підходяще замовлення.</div>
+            <div class="assignment-result__eyebrow">Очікує POZ</div>
+            <div class="assignment-result__title">Введіть 4 цифри</div>
+            <div class="assignment-result__text">Система видасть перший квадрант із ручної черги.</div>
           </div>
         </div>
 
@@ -231,14 +205,13 @@
 
           <div class="assignment-import">
             <div class="assignment-section-title" id="assignmentImportTitle">Дані FSK / парковки</div>
-            <p class="assignment-import__text" id="assignmentImportText">Імпортуйте JSON або TXT із Network/QuLISTA Capture. Токени перед відправкою видаляються.</p>
+            <p class="assignment-import__text" id="assignmentImportText">QuLISTA Capture додається лише в історію й не змінює кандидатів або чергу.</p>
             <div class="assignment-import__status" id="assignmentImportStatus" role="status" aria-live="polite">Файл ще не імпортовано</div>
             <details class="assignment-manual">
               <summary id="assignmentManualSummary">Ручне додавання і демо</summary>
               <div class="assignment-form-grid">
                 <input type="text" id="assignmentOrderQu" placeholder="QU000..." />
                 <input type="text" id="assignmentOrderLocation" placeholder="PK014" />
-                <input type="text" id="assignmentOrderRecommendedPtl" placeholder="авто з PK" />
                 <input type="datetime-local" id="assignmentOrderMsd" />
                 <input type="number" id="assignmentOrderQty" min="0" placeholder="К-сть" />
                 <input type="number" id="assignmentOrderReady" min="0" placeholder="Гот. конт." />
@@ -258,17 +231,21 @@
       </div>
 
       <div class="assignment-board assignment-board--workflow">
-        <div class="assignment-column" data-assignment-column="picking">
-          <div class="assignment-section-title"><span id="assignmentPickingTitle">Пікуються</span><b id="assignmentPickingCount">0</b></div>
-          <div class="assignment-list" id="assignmentPickingList"></div>
+        <div class="assignment-column" data-assignment-column="parked">
+          <div class="assignment-section-title"><span id="assignmentParkedTitle">Усі контейнери запарковані</span><b id="assignmentParkedCount">0</b></div>
+          <div class="assignment-list" id="assignmentParkedList"></div>
         </div>
-        <div class="assignment-column" data-assignment-column="ready">
-          <div class="assignment-section-title"><span id="assignmentReadyTitle">Готові</span><b id="assignmentReadyCount">0</b></div>
-          <div class="assignment-list" id="assignmentReadyList"></div>
+        <div class="assignment-column" data-assignment-column="picked">
+          <div class="assignment-section-title"><span id="assignmentPickedTitle">Усе спіковано, контейнери їдуть</span><b id="assignmentPickedCount">0</b></div>
+          <div class="assignment-list" id="assignmentPickedList"></div>
+        </div>
+        <div class="assignment-column" data-assignment-column="picking">
+          <div class="assignment-section-title"><span id="assignmentPickingTitle">Ще пікуються</span><b id="assignmentPickingCount">0</b></div>
+          <div class="assignment-list" id="assignmentPickingList"></div>
         </div>
         <div class="assignment-column assignment-column--queue" data-assignment-column="queued">
           <div class="assignment-section-title"><span id="assignmentQueueTitle">Черга</span><b id="assignmentQueueCount">0</b></div>
-          <div class="assignment-list" id="assignmentQueueList" data-assignment-dropzone="queue"></div>
+          <div class="assignment-list" id="assignmentQueueList"></div>
         </div>
         <div class="assignment-column" data-assignment-column="assigned">
           <div class="assignment-section-title"><span id="assignmentActiveTitle">Видані</span><b id="assignmentActiveCount">0</b></div>
@@ -276,10 +253,6 @@
         </div>
       </div>
 
-      <div class="assignment-sorters-panel">
-        <div class="assignment-section-title" id="assignmentSortersTitle">Сортери</div>
-        <div class="assignment-list assignment-list--sorters" id="assignmentSorterList"></div>
-      </div>
     </div>
   </section>
 
@@ -304,6 +277,17 @@
     <div class="panel">
       <div class="panel__header">
         <div class="panel__title">Налаштування</div>
+      </div>
+
+      <!-- Server connection address -->
+      <div class="settings-section" id="serverConnectionSettings" hidden>
+        <div class="settings-section__title" id="serverConnectionTitle">🌐 Мережевий режим</div>
+        <div class="settings-section__desc" id="serverConnectedUsers">Інші комп'ютери у мережі можуть зайти за цим посиланням у будь-якому браузері</div>
+        <div class="server-connection__label" id="serverConnectionLabel">Посилання для інших:</div>
+        <div class="server-connection__row">
+          <strong id="serverURL" class="server-connection__url">—</strong>
+          <button class="btn btn--ghost btn--sm server-connection__copy" id="btnCopyURL" type="button" aria-describedby="serverConnectionLabel">📋 Копіювати</button>
+        </div>
       </div>
 
       <!-- Link template -->
@@ -354,10 +338,10 @@
       <!-- API Auth Settings -->
       <div class="settings-section">
         <div class="settings-section__title" id="settingsAuthTitle">🔑 Авторизація API</div>
-        <div class="settings-section__desc" id="settingsAuthDesc">Введіть токен авторизації та код центру сортування (наприклад, ZARAPOL). Токен оновлюється раз на 30 хвилин.</div>
+        <div class="settings-section__desc" id="settingsAuthDesc">Підключіть SISU та завершіть офіційний вхід зі скануванням штрихкоду. Bearer зберігається лише в поточній вкладці.</div>
         <div class="form-group">
-          <label for="settingsAuthToken">Bearer Token (JWT)</label>
-          <textarea id="settingsAuthToken" placeholder="Bearer eyJhbGciOi..." rows="3" style="width: 100%; font-family: monospace; font-size: 0.8rem; resize: vertical; background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-primary); border-radius: var(--radius-sm); padding: 8px; box-sizing: border-box; outline: none;"></textarea>
+          <label for="settingsAuthToken">Ручний Bearer (резервний спосіб)</label>
+          <textarea id="settingsAuthToken" placeholder="Bearer eyJhbGciOi..." rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" style="width: 100%; font-family: monospace; font-size: 0.8rem; resize: vertical; background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-primary); border-radius: var(--radius-sm); padding: 8px; box-sizing: border-box; outline: none;"></textarea>
         </div>
         <div class="form-group">
           <label for="settingsFFMCenter" id="lblSettingsFFMCenter">FFM Center Code</label>
@@ -367,13 +351,13 @@
           <label for="settingsApiTemplate">API URL template</label>
           <input type="text" id="settingsApiTemplate" placeholder="https://sisuapi.inditex.com/sorting-ptl-api/v1/sorting/detail/{PTL}" />
         </div>
-        <div style="display: flex; gap: 8px;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
           <button class="btn btn--primary btn--sm" id="btnSaveAPIAuth">Зберегти API</button>
           <button class="btn btn--secondary btn--sm" id="btnTestAPI">Тест API</button>
-          <button class="btn btn--secondary btn--sm" id="btnAutoGetToken" style="background: #2563eb; color: white;">Код авторизації</button>
-          <a class="btn btn--secondary btn--sm" id="authBookmarklet" href="#">QuLISTA Auth</a>
+          <button class="btn btn--secondary btn--sm" id="btnAutoGetToken" style="background: #2563eb; color: white;">Підключити SISU</button>
+          <button class="btn btn--secondary btn--sm" id="btnDisconnectSisu">Відключити</button>
         </div>
-        <div class="mt-2 text-sm text-muted" id="apiTestStatus"></div>
+        <div class="mt-2 text-sm text-muted" id="apiTestStatus" role="status" aria-live="polite"></div>
       </div>
 
       <!-- Data management -->
@@ -410,9 +394,27 @@
             <option value="notes">Нотатки</option>
           </select>
           <input type="text" class="history-search-input" id="historySearch" placeholder="Пошук по PTL / QU..." />
+          <button class="btn btn--secondary btn--sm" id="btnRefreshHistory">↻ Оновити</button>
           <button class="btn btn--secondary btn--sm" id="btnExportHistory">📤 Експорт</button>
         </div>
       </div>
+
+      <section class="quadrant-lookup" aria-labelledby="quadrantLookupTitle">
+        <div class="quadrant-lookup__heading">
+          <div>
+            <h2 id="quadrantLookupTitle">Картка квадранта</h2>
+            <p>Введіть QU, щоб побачити PK, PTL, контейнери, блокування та сортерів в одній хронології.</p>
+          </div>
+          <form class="quadrant-lookup__form" id="quadrantLookupForm">
+            <label class="sr-only" for="quadrantLookupInput">Номер квадранта</label>
+            <input id="quadrantLookupInput" type="search" inputmode="text" autocomplete="off" placeholder="QU0000000000" />
+            <button class="btn btn--primary" type="submit" id="btnQuadrantLookup">Відкрити картку</button>
+          </form>
+        </div>
+        <div class="quadrant-lookup__status" id="quadrantLookupStatus" role="status" aria-live="polite"></div>
+        <div class="quadrant-lookup__results" id="quadrantLookupResults"></div>
+        <article class="quadrant-card" id="quadrantCard" hidden aria-live="polite"></article>
+      </section>
 
       <div class="history-subtabs" id="historySubtabs">
         <button class="history-subtab active" data-history-filter="all">Все</button>
@@ -424,11 +426,17 @@
         <button class="history-subtab" data-history-filter="sessions">Сесії</button>
       </div>
 
+      <nav class="history-pagination" aria-label="Сторінки історії">
+        <button class="btn btn--secondary btn--sm" type="button" id="btnHistoryPrev" disabled>← Назад</button>
+        <span id="historyPageLabel" role="status" aria-live="polite">Сторінка 1</span>
+        <button class="btn btn--secondary btn--sm" type="button" id="btnHistoryNext" disabled>Далі →</button>
+      </nav>
+
       <!-- Shared Shift Notes Section -->
       <div class="history-section" id="historyNotesSection">
         <div class="history-section__title">📝 Нотатки зміни — для всіх користувачів</div>
         <div class="history-notes-composer">
-          <input type="text" id="historyNoteAuthor" placeholder="Ваш логін / PRZ" />
+          <input type="text" id="historyNoteAuthor" placeholder="Ваш логін / POZ" />
           <input type="text" id="historyNoteTarget" placeholder="PTL / QU / тема" />
           <select id="historyNotePriority">
             <option value="normal">Звичайна</option>
@@ -484,7 +492,7 @@
 
       <!-- PTL Checks Section -->
       <div class="history-section" id="historyChecksSection">
-        <div class="history-section__title">🔎 Перевірки PTL — повний журнал</div>
+        <div class="history-section__title">🔎 Перевірки PTL — зміни та помилки</div>
         <div class="table-wrapper">
           <table class="data-table history-table">
             <thead>
@@ -535,7 +543,7 @@
               <tr>
                 <th style="width: 140px;">Час</th>
                 <th style="width: 170px;">Подія</th>
-                <th style="width: 120px;">REF / PRZ</th>
+                <th style="width: 120px;">RFID / POZ</th>
                 <th style="width: 160px;">Замовлення</th>
                 <th>Деталі</th>
               </tr>
@@ -640,10 +648,6 @@
     <div class="text-sm text-muted mt-1 mb-2">
       Приклад: для PTL023A → <span id="linkPreview" style="color: var(--accent-light);"></span>
     </div>
-    <div class="form-group">
-      <label for="modalAuthTokenInput">Bearer Token (JWT)</label>
-      <textarea id="modalAuthTokenInput" placeholder="Bearer eyJhbGciOi..." rows="3" style="width: 100%; font-family: monospace; font-size: 0.8rem; resize: vertical; background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-primary); border-radius: var(--radius-sm); padding: 8px; box-sizing: border-box; outline: none;"></textarea>
-    </div>
     <div class="form-group" style="margin-top: 10px;">
       <label for="modalFFMCenterInput">FFM Center Code</label>
       <input type="text" id="modalFFMCenterInput" placeholder="ZARAPOL" style="width: 100%; background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-primary); border-radius: var(--radius-sm); padding: 8px; box-sizing: border-box; outline: none;" />
@@ -656,8 +660,8 @@
 </div>
 
 <!-- ============ MODAL: BARCODE ============ -->
-<div class="modal-overlay" id="modalBarcode">
-  <div class="modal" style="text-align: center; max-width: 350px;">
+<div class="modal-overlay" id="modalBarcode" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="barcodeTitle" tabindex="-1" style="text-align: center; max-width: 350px;">
     <div class="modal__title" id="barcodeTitle">Штрихкод PTL</div>
     <div style="background: white; padding: 20px; border-radius: 8px; margin: 15px 0; display: inline-block;">
       <svg id="barcodeSvg"></svg>
@@ -674,6 +678,7 @@
     <div class="modal__title" id="ptlActionTitle">Дії з PTL</div>
     <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 15px;">
       <button class="btn btn--primary" id="btnActionOpenSisu" style="justify-content: center;">Відкрити в SISU</button>
+      <button class="btn btn--secondary" id="btnActionQueueQu" style="justify-content: center;">Додати QU в чергу</button>
       <button class="btn btn--secondary" id="btnActionBlockQu" style="justify-content: center; background: #ef4444; border-color: #ef4444; color: white;">Заблокувати квадрант</button>
     </div>
     <div class="form-actions" style="margin-top: 15px;">
@@ -686,7 +691,7 @@
 <div class="toast-container" id="toastContainer"></div>
 
   <script src="js/JsBarcode.all.min.js"></script>
-  <script src="blocked-status.js?v=2"></script>
-  <script src="app.js?v=17"></script>
+  <script src="blocked-status.js?v=3"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>

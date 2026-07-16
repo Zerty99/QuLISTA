@@ -72,6 +72,42 @@ test('marks an unparked-container block ready when the FSK record has every cont
   assert.equal(ready.transitions[0].to, 'ready_for_resort');
 });
 
+test('ignores stale Runner and PTL evidence for readiness and automatic closure', () => {
+  const waiting = [{
+    id: 'blocked-stale',
+    ptl: 'PTL014A',
+    qu: 'QU0002234999',
+    reason: 'container_not_parked',
+  }];
+  const now = '2026-07-11T12:00:00.000Z';
+  const reconciled = reconcileBlockedEntries(waiting, {
+    PTL014A: {
+      ptl: 'PTL014A',
+      qu: 'QU0002234999',
+      allContainersInSorting: true,
+      fetchedAt: '2026-07-11T10:00:00.000Z',
+    },
+  }, {
+    orders: [{
+      qu: 'QU0002234999',
+      containersReady: 5,
+      containersTotal: 5,
+      readyForQueue: true,
+      sourceObservedAt: '2026-07-11T10:00:00.000Z',
+    }],
+  }, now);
+
+  assert.equal(reconciled.entries[0].readyForResort, false);
+  assert.equal(reconciled.entries[0].containerTracking, null);
+  assert.equal(reconciled.transitions.length, 0);
+
+  const closed = closeDisappearedBlockedEntries(waiting, {
+    PTL014A: { ptl: 'PTL014A', status: 'empty', fetchedAt: '2026-07-11T10:00:00.000Z' },
+  }, ['PTL014A'], now);
+  assert.equal(closed.changed, false);
+  assert.equal(closed.entries.length, 1);
+});
+
 test('uses an exact dashboard QU match even when the quadrant is physically elsewhere', () => {
   const result = reconcileBlockedEntries([{
     id: 'blocked-3',
